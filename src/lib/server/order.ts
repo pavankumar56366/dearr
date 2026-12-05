@@ -383,6 +383,7 @@ function mapOrderItemRow(row: any): OrderItemSnapshot {
  *
  * Payment status starts as 'pending'. B-18 Razorpay integration will update it.
  */
+// Feature #11: No minimum purchase/order value requirement applies to cart or Buy Now orders.
 export async function createOrderFromCart(
   userId: string,
   shippingInput: CreateOrderInput,
