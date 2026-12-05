@@ -313,21 +313,6 @@ export default function ProductGallery({
           )}
         </div>
 
-        {/* 3D Print Tag Badge */}
-        <div className="absolute bottom-3.5 right-3.5 z-10 pointer-events-none">
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide backdrop-blur-md"
-            style={{
-              background: "rgba(255, 255, 255, 0.88)",
-              color: "var(--color-neutral-700)",
-              border: "1px solid rgba(0, 0, 0, 0.06)",
-            }}
-          >
-            <span>🖨️</span>
-            <span>3D Printed</span>
-          </span>
-        </div>
-
         {/* Mobile image dots indicator */}
         {hasMultipleImages && (
           <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 z-10 md:hidden bg-black/40 backdrop-blur-sm px-2.5 py-1 rounded-full">

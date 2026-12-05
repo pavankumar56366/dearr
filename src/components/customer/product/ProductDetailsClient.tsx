@@ -12,40 +12,12 @@ import {
   TrashIcon,
 } from "@/components/customer/Icons";
 
-const TRUST_BENEFITS = [
-  {
-    id: "tb-1",
-    icon: "🌱",
-    title: "Eco-Friendly PLA",
-    description: "Crafted with biodegradable, non-toxic cornstarch-derived biopolymers.",
-  },
-  {
-    id: "tb-2",
-    icon: "🔬",
-    title: "Precision Layers",
-    description: "Printed at 0.16mm layer height for ultra-crisp contours and details.",
-  },
-  {
-    id: "tb-3",
-    icon: "🛡️",
-    title: "Safe Transit Packaging",
-    description: "Enclosed in shockproof multi-layer cushioning across India.",
-  },
-  {
-    id: "tb-4",
-    icon: "✨",
-    title: "Hand-Inspected",
-    description: "Every print is manually post-processed and quality verified in workshop.",
-  },
-];
-
 import ProductGallery from "./ProductGallery";
 import ProductPrice from "./ProductPrice";
 import ProductVariants from "./ProductVariants";
 import QuantitySelector from "./QuantitySelector";
 import ProductActions from "./ProductActions";
 import ProductSpecifications from "./ProductSpecifications";
-import ProductAccordion from "./ProductAccordion";
 import ProductNotFound from "./ProductNotFound";
 import { PincodeServiceabilityWidget } from "./PincodeServiceabilityWidget";
 
@@ -703,23 +675,6 @@ export default function ProductDetailsClient({
 
           {/* Right Column: Product Info & Purchase Controls */}
           <div className="lg:col-span-6 flex flex-col gap-5 sm:gap-6">
-            {/* Category Pill */}
-            {categorySlug && (
-              <div>
-                <Link
-                  href={`/shop?cat=${categorySlug}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition-opacity hover:opacity-80"
-                  style={{
-                    background: "rgba(162, 203, 139, 0.18)",
-                    color: "var(--color-neutral-900)",
-                  }}
-                >
-                  <span>🖨️</span>
-                  <span>{categoryName}</span>
-                </Link>
-              </div>
-            )}
-
             {/* Product Title */}
             <h1
               className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight leading-snug"
@@ -1066,39 +1021,7 @@ export default function ProductDetailsClient({
           </div>
         </div>
 
-        {/* Lower Section: Specifications & Accordions */}
-        <section className="mt-12 sm:mt-16 pt-8 border-t border-neutral-200">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-            {/* 3D Printing Specifications (rendered if present) */}
-            <ProductSpecifications specifications={product.specifications} />
-
-            {/* Information Accordions (Shipping, Returns, Quality Guarantee) */}
-            <ProductAccordion />
-          </div>
-        </section>
-
-        {/* Trust Benefits Row */}
-        <section
-          aria-label="Why Choose Dearr 3D Prints"
-          className="mt-12 sm:mt-16 p-6 sm:p-8 rounded-2xl bg-white border border-neutral-100 shadow-sm"
-        >
-          <h2 className="sr-only">Why Choose Dearr 3D Prints</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-6">
-            {TRUST_BENEFITS.map((benefit) => (
-              <div key={benefit.id} className="flex flex-col items-center text-center gap-2">
-                <span className="text-3xl select-none" aria-hidden="true">
-                  {benefit.icon}
-                </span>
-                <h3 className="text-xs font-bold text-neutral-900">
-                  {benefit.title}
-                </h3>
-                <p className="text-[11px] text-neutral-500 leading-relaxed">
-                  {benefit.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
+        <ProductSpecifications specifications={product.specifications} />
 
         {/* Related 3D Printed Products */}
         {relatedProducts.length > 0 && (
