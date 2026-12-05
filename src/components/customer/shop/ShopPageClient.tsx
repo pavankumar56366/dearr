@@ -835,18 +835,20 @@ function ListProductCard({ product }: { product: any }) {
     >
       {/* Image */}
       <div className="relative w-32 sm:w-44 shrink-0 bg-[#f4f7f2]">
-        <Image
-          src={displayImage}
-          alt={product.name}
-          fill
-          unoptimized={isUploadPath(displayImage)}
-          sizes="(max-width: 640px) 128px, 176px"
-          className={`object-cover transition-transform duration-300 group-hover:scale-105 ${
-            isOutOfStock ? "opacity-75 grayscale-30" : ""
-          }`}
-        />
+        <Link href={`/product/${product.slug}`} className="absolute inset-0 focus-visible:outline-offset-[-3px]" aria-label={`View ${product.name}`}>
+          <Image
+            src={displayImage}
+            alt={product.name}
+            fill
+            unoptimized={isUploadPath(displayImage)}
+            sizes="(max-width: 640px) 128px, 176px"
+            className={`object-cover transition-transform duration-300 group-hover:scale-105 ${
+              isOutOfStock ? "opacity-75 grayscale-30" : ""
+            }`}
+          />
+        </Link>
         {/* Badges */}
-        <div className="absolute top-2 left-2 flex flex-col gap-1 z-10">
+        <div className="pointer-events-none absolute top-2 left-2 flex flex-col gap-1 z-10">
           {isOutOfStock ? (
             <span
               className="inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm"

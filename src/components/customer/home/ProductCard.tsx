@@ -102,20 +102,22 @@ export default function ProductCard({ product }: ProductCardProps) {
       <div
         className="relative aspect-square w-full overflow-hidden bg-[#f4f7f2]"
       >
-        <Image
-          src={displayImage}
-          alt={product.name}
-          fill
-          unoptimized={isUploadPath(displayImage)}
-          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
-          className={`object-cover transition-transform duration-300 group-hover:scale-105 ${
-            isOutOfStock ? "opacity-75 grayscale-30" : ""
-          }`}
-          priority={false}
-        />
+        <Link href={`/product/${product.slug}`} className="absolute inset-0 focus-visible:outline-offset-[-3px]" aria-label={`View ${product.name}`}>
+          <Image
+            src={displayImage}
+            alt={product.name}
+            fill
+            unoptimized={isUploadPath(displayImage)}
+            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+            className={`object-cover transition-transform duration-300 group-hover:scale-105 ${
+              isOutOfStock ? "opacity-75 grayscale-30" : ""
+            }`}
+            priority={false}
+          />
+        </Link>
 
         {/* Badges Overlay */}
-        <div className="absolute top-2.5 left-2.5 flex flex-col gap-1.5 z-10">
+        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-col gap-1.5 z-10">
           {isOutOfStock ? (
             <span
               className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm"

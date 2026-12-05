@@ -40,7 +40,7 @@ export default function ProductSpecifications({
 
   return (
     <div
-      className="rounded-2xl p-5 sm:p-6 w-full"
+      className="mt-12 sm:mt-16 rounded-2xl p-5 sm:p-6 w-full"
       style={{
         background: "var(--color-surface)",
         border: "1px solid var(--color-neutral-100)",

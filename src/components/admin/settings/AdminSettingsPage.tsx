@@ -678,7 +678,7 @@ export function AdminSettingsPage() {
 
             {renderToggle(
               "Announcement Banner",
-              "Displays a top promotional banner on customer storefront header.",
+              "Shows your announcement below the homepage header.",
               formData.showAnnouncementBar,
               (v) => updateField("showAnnouncementBar", v),
               "toggle-showAnnouncementBar"
@@ -694,6 +694,7 @@ export function AdminSettingsPage() {
                 </label>
                 <input
                   id="announcementText"
+                  maxLength={180}
                   type="text"
                   value={formData.announcementText}
                   onChange={(e) =>

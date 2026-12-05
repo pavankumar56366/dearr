@@ -5,41 +5,20 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import {
   AccountShell,
-  AccountNavigation,
   AccountOverview,
-  ProfileCard,
   OrderHistory,
-  AccountAddresses,
 } from "@/components/customer/account";
-import type { DemoProfile } from "@/data/demo-account";
 import type { DemoOrder } from "@/lib/order-model";
 
 export default function AccountPageClient() {
   const router = useRouter();
   const { user, isLoading, logout } = useAuth();
-  const [customer, setCustomer] = useState<DemoProfile | null>(null);
   const [orders, setOrders] = useState<DemoOrder[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
 
   useEffect(() => {
-    if (!isLoading) {
-      if (!user) {
-        router.replace("/login");
-      } else {
-        setCustomer({
-          id: user.id,
-          fullName: user.fullName || "Dearr Customer",
-          email: user.email,
-          phone: user.phone || "Not provided",
-          role: "customer",
-          createdAt:
-            typeof user.createdAt === "string"
-              ? user.createdAt
-              : new Date(user.createdAt).toISOString(),
-        });
-      }
-    }
+    if (!isLoading && !user) router.replace("/login");
   }, [user, isLoading, router]);
 
   useEffect(() => {
@@ -101,7 +80,7 @@ export default function AccountPageClient() {
     router.push("/login");
   };
 
-  if (isLoading || !customer || ordersLoading) {
+  if (isLoading || !user || ordersLoading) {
     return (
       <AccountShell>
         <div className="flex gap-8 lg:gap-12 animate-pulse" aria-busy="true">
@@ -158,31 +137,13 @@ export default function AccountPageClient() {
         </div>
       )}
 
-      {/* Desktop: Sidebar + Content layout */}
-      <div className="flex gap-8 lg:gap-12">
-        {/* Sidebar */}
-        <div className="hidden md:block w-56 lg:w-60 shrink-0">
-          <AccountNavigation onSignOut={handleSignOut} />
-        </div>
-
-        {/* Main Content */}
-        <div className="flex-1 min-w-0 space-y-6">
-          {/* Mobile Navigation */}
-          <div className="md:hidden">
-            <AccountNavigation onSignOut={handleSignOut} />
-          </div>
-
-          <AccountOverview
-            orders={orders}
-            customerName={customer.fullName}
-          />
-
-          <ProfileCard profile={customer} />
-
-          <AccountAddresses />
-
-          <OrderHistory orders={orders} compact />
-        </div>
+      <div className="space-y-6">
+        <AccountOverview orders={orders} />
+        <OrderHistory orders={orders} compact />
+        <button type="button" onClick={handleSignOut}
+          className="min-h-11 w-full rounded-xl border border-neutral-300 bg-surface px-5 text-sm font-semibold text-red-700 hover:bg-red-50">
+          Sign Out
+        </button>
       </div>
     </AccountShell>
   );
