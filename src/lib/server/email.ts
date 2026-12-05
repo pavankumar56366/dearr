@@ -742,3 +742,15 @@ export async function retryPendingEmailOutboxJobs(limit = 20): Promise<{
     failed,
   };
 }
+
+export async function sendContactMessage(to: string, replyTo: string, text: string) {
+  const client = getResendClient();
+  if (!isEmailSendingEnabled() || !client) return false;
+  const budget = await checkAndRecordBudget();
+  if (!budget.allowed) return false;
+  const response = await client.emails.send({
+    from: process.env.RESEND_FROM_EMAIL?.trim() || DEFAULT_SENDER,
+    to, replyTo, subject: "Dearr contact enquiry", text,
+  });
+  return Boolean(response.data?.id && !response.error);
+}
