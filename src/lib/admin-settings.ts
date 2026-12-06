@@ -29,6 +29,7 @@ export interface AdminSettings {
   showAnnouncementBar: boolean;
   announcementEnabled: boolean;
   announcementText: string;
+  announcementSecondText?: string;
 
   // Checkout Settings (INR)
   minimumOrderValue: number;
@@ -122,6 +123,8 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   announcementEnabled: true,
   announcementText:
     "Free Express Shipping on all 3D printed orders above ₹999 across India!",
+
+  announcementSecondText: "Explore personalized 3D-printed gifts",
 
   // Checkout Settings
   minimumOrderValue: 199,

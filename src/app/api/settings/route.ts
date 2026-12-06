@@ -16,6 +16,9 @@ export async function GET() {
     return NextResponse.json({
       ok: true,
       settings: {
+        announcements: settings.showAnnouncementBar && settings.announcementEnabled && settings.announcementText?.trim()
+          ? [settings.announcementText, settings.announcementSecondText].map(text => text?.trim()).filter(Boolean)
+          : [],
         freeShippingThreshold: Number(settings.freeShippingThreshold ?? 0),
         defaultShippingFee: Number(settings.defaultShippingFee ?? 50),
         codEnabled: Boolean(settings.codEnabled),

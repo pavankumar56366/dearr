@@ -2,6 +2,7 @@
 
 import React from "react";
 import { usePathname } from "next/navigation";
+import { AnnouncementStrip } from "./home/AnnouncementStrip";
 import { CustomerHeader } from "./CustomerHeader";
 
 interface StorefrontShellProps {
@@ -48,6 +49,7 @@ export function StorefrontShell({ children }: StorefrontShellProps) {
 
   return (
     <>
+      {pathname === "/" && <AnnouncementStrip />}
       <CustomerHeader />
       <div className="flex-1 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-0">{children}</div>
     </>
