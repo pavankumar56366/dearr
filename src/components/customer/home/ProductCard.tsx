@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { HeartIcon, CheckIcon } from "@/components/customer/Icons";
+import { HeartIcon, CartIcon, CheckIcon } from "@/components/customer/Icons";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import { useWishlist } from "@/context/WishlistContext";
@@ -35,12 +35,16 @@ export interface ProductCardInput {
  */
 interface ProductCardProps {
   product: ProductCardInput;
+  compact?: boolean;
 }
 
-export default function ProductCard({ product }: ProductCardProps) {
+export default function ProductCard({ product, compact = false }: ProductCardProps) {
   const { addItem } = useCart();
   const [isAdded, setIsAdded] = useState(false);
 
+  const [adding, setAdding] = useState(false);
+  const [cartError, setCartError] = useState("");
+  const needsOptions = product.hasColors || product.variants?.some((variant: { isActive: boolean }) => variant.isActive);
   const displayImage = getProductPrimaryImage(product);
 
   const categoryName =
@@ -117,7 +121,7 @@ export default function ProductCard({ product }: ProductCardProps) {
         </Link>
 
         {/* Badges Overlay */}
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-col gap-1.5 z-10">
+        {!compact && <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-col gap-1.5 z-10">
           {isOutOfStock ? (
             <span
               className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm"
@@ -154,7 +158,7 @@ export default function ProductCard({ product }: ProductCardProps) {
               )}
             </>
           )}
-        </div>
+        </div>}
 
         {/* Wishlist Button */}
         <button
@@ -177,14 +181,14 @@ export default function ProductCard({ product }: ProductCardProps) {
       </div>
 
       {/* Product Info */}
-      <div className="flex flex-col gap-1.5 p-3.5 sm:p-4 flex-1">
+      <div className={compact ? "flex flex-1 flex-col gap-1 p-2" : "flex flex-col gap-1.5 p-3.5 sm:p-4 flex-1"}>
         {/* Category */}
-        <span
+        {!compact && <span
           className="text-[11px] font-semibold uppercase tracking-wider"
           style={{ color: "var(--color-neutral-500)" }}
         >
           {categoryName}
-        </span>
+        </span>}
 
         {/* Product Name */}
         <Link
@@ -197,14 +201,14 @@ export default function ProductCard({ product }: ProductCardProps) {
 
 
         {/* Price */}
-        <div className="flex items-baseline gap-2 mt-auto pt-2">
+        <div className={compact ? "mt-auto pt-1" : "flex flex-wrap items-baseline gap-x-2 mt-auto pt-1"}>
           <span
             className="text-base sm:text-lg font-bold"
             style={{ color: "var(--color-neutral-900)" }}
           >
             ₹{currentPrice.toLocaleString("en-IN")}
           </span>
-          {hasDiscount && (
+          {hasDiscount && !compact && (
             <span
               className="text-xs line-through"
               style={{ color: "var(--color-neutral-500)" }}
@@ -217,25 +221,26 @@ export default function ProductCard({ product }: ProductCardProps) {
         {/* Add to Cart / Out of Stock Button */}
         <button
           type="button"
-          disabled={isOutOfStock}
-          onClick={() => {
-            if (isOutOfStock) return;
-            addItem(
-              {
-                ...product,
-                price: currentPrice,
-                compareAtPrice: compareAt,
-                image: displayImage,
-                category: categoryName,
-                stockQuantity: product.stockQuantity ?? 10,
-                isActive: !isOutOfStock,
-              } as any,
-              1
-            );
-            setIsAdded(true);
-            setTimeout(() => setIsAdded(false), 2000);
+          disabled={isOutOfStock || adding}
+          aria-label={isOutOfStock ? "Out of stock" : needsOptions ? `Choose options for ${product.name}` : `Add ${product.name} to cart`}
+          onClick={async () => {
+            if (needsOptions) {
+              router.push(`/product/${product.slug}`);
+              return;
+            }
+            setAdding(true);
+            setCartError("");
+            try {
+              await addItem({ ...product, image: displayImage, category: categoryName }, 1);
+              setIsAdded(true);
+              setTimeout(() => setIsAdded(false), 2000);
+            } catch {
+              setCartError("Could not add to cart. Try again.");
+            } finally {
+              setAdding(false);
+            }
           }}
-          className={`btn-base w-full mt-2.5 text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 ${
+          className={`btn-base ${compact ? "self-end w-9" : "w-full mt-2.5"} text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 ${
             isOutOfStock
               ? "cursor-not-allowed opacity-60"
               : isAdded
@@ -259,7 +264,7 @@ export default function ProductCard({ product }: ProductCardProps) {
               : {}),
           }}
         >
-          {isAdded ? (
+          {compact && !isOutOfStock ? (isAdded ? <CheckIcon size={16} /> : <CartIcon size={16} />) : isAdded ? (
             <>
               <CheckIcon size={14} />
               <span>Added!</span>
@@ -267,9 +272,10 @@ export default function ProductCard({ product }: ProductCardProps) {
           ) : isOutOfStock ? (
             "Out of Stock"
           ) : (
-            "Add to Cart"
+            needsOptions ? "Choose options" : "Add to Cart"
           )}
         </button>
+        {cartError && <span role="status" className="text-xs">{cartError}</span>}
       </div>
     </article>
   );

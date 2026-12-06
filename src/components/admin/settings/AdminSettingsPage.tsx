@@ -678,7 +678,7 @@ export function AdminSettingsPage() {
 
             {renderToggle(
               "Announcement Banner",
-              "Shows your announcement below the homepage header.",
+              "Rotates your messages above the homepage logo.",
               formData.showAnnouncementBar,
               (v) => updateField("showAnnouncementBar", v),
               "toggle-showAnnouncementBar"
@@ -701,8 +701,14 @@ export function AdminSettingsPage() {
                     updateField("announcementText", e.target.value)
                   }
                   className="w-full h-10 px-3.5 rounded-xl border border-neutral-200 bg-canvas text-xs text-neutral-800 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
-                  placeholder="Free Express Shipping on all 3D printed orders above ₹999..."
+                  placeholder="Free shipping on qualifying orders"
                 />
+                <label htmlFor="announcementSecondText" className="block text-xs font-semibold text-neutral-700">Second message (optional)</label>
+                <input id="announcementSecondText" type="text" maxLength={180}
+                  className="w-full h-10 rounded-xl border border-neutral-200 px-3.5 text-xs"
+                  value={formData.announcementSecondText ?? ""}
+                  onChange={event => updateField("announcementSecondText", event.target.value)}
+                  placeholder="Explore personalized 3D-printed gifts" />
               </div>
             )}
           </div>

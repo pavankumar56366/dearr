@@ -51,8 +51,9 @@ export async function updateStoreSettings(
 ): Promise<AdminSettings> {
   const current = await getStoreSettings();
 
-  if (updates.announcementText !== undefined &&
-      (typeof updates.announcementText !== "string" || updates.announcementText.length > 180)) {
+  if ([updates.announcementText, updates.announcementSecondText].some(
+    (text) => text !== undefined && (typeof text !== "string" || text.length > 180)
+  )) {
     throw new Error("Invalid announcement: use up to 180 characters");
   }
 
