@@ -44,7 +44,7 @@ export function CollectionHero({ slides }: { slides: CollectionSlide[] }) {
               </h2>
               <Link
                 href={slide.href}
-                className="mt-3 inline-block rounded-lg bg-[#30482e] px-4 py-2 text-xs font-semibold text-white sm:text-sm"
+                className="mt-3 inline-block rounded-lg bg-[#30482e] px-4 py-2 text-xs font-semibold text-white! sm:text-sm"
               >
                 Shop now
               </Link>
@@ -243,7 +243,7 @@ export function CollectionOffer({
       <div className="shrink-0 text-center">
         <Link
           href={item.href}
-          className="inline-block rounded-lg bg-[#30482e] px-3 py-2 text-xs font-semibold text-white"
+          className="inline-block rounded-lg bg-[#30482e] px-3 py-2 text-xs font-semibold text-white!"
         >
           {item === fallback ? "Explore" : "Shop offer"}
         </Link>

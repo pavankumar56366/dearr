@@ -46,7 +46,9 @@ export function AnnouncementStrip() {
             aria-label={paused ? "Resume announcements" : "Pause announcements"}
             onClick={() => setPaused(!paused)}
           >
-            {paused ? "▷" : "Ⅱ"}
+            <svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" fill="currentColor">
+              <path d={paused ? "M3 1.5 10 6l-7 4.5z" : "M2.5 2h2v8h-2zM7.5 2h2v8h-2z"} />
+            </svg>
           </button>
           <button
             type="button"
