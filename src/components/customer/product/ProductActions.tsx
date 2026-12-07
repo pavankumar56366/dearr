@@ -14,7 +14,7 @@ interface ProductActionsProps {
   isOutOfStock?: boolean;
   hasVariants?: boolean;
   selectedVariantId?: string;
-  onAddToCart?: () => void;
+  onAddToCart: () => Promise<void>;
   onBuyNow?: () => void;
 }
 
@@ -42,6 +42,7 @@ export default function ProductActions({
 
   const isWishlisted = productId ? checkIsWishlisted(productId) : false;
   const [isWishlistLoading, setIsWishlistLoading] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [cartSuccess, setCartSuccess] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -54,23 +55,23 @@ export default function ProductActions({
 
   const isPurchaseDisabled = isOutOfStock || (hasVariants && !selectedVariantId);
 
-  const handleAddToCart = () => {
-    if (isOutOfStock) return;
-    if (hasVariants && !selectedVariantId) {
-      showToast("Please select a variant option first");
-      return;
+  const handleAddToCart = async () => {
+    if (isPurchaseDisabled || adding) return;
+    setAdding(true);
+    setCartSuccess(false);
+    try {
+      await onAddToCart();
+      setCartSuccess(true);
+      showToast(`Added "${productName}" to your cart!`);
+      setTimeout(() => setCartSuccess(false), 2000);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not add to cart.");
+    } finally {
+      setAdding(false);
     }
-
-    setCartSuccess(true);
-    showToast(`Added "${productName}" to your cart!`);
-    onAddToCart?.();
-
-    setTimeout(() => {
-      setCartSuccess(false);
-    }, 2000);
   };
 
-  const handleBuyNow = () => {
+  const handleBuyNow = async () => {
     if (isOutOfStock) return;
     if (hasVariants && !selectedVariantId) {
       showToast("Please select a variant option first");
@@ -80,7 +81,10 @@ export default function ProductActions({
     if (onBuyNow) {
       onBuyNow();
     } else {
-      onAddToCart?.();
+      try { await onAddToCart(); } catch (error) {
+        showToast(error instanceof Error ? error.message : "Could not add to cart.");
+        return;
+      }
       router.push(isLoggedIn ? "/checkout" : "/login?redirect=/checkout");
     }
   };
@@ -142,7 +146,7 @@ export default function ProductActions({
           <button
             type="button"
             id="btn-add-to-cart"
-            disabled={isPurchaseDisabled}
+            disabled={isPurchaseDisabled || adding}
             onClick={handleAddToCart}
             className="flex-1 flex items-center justify-center gap-2 h-12 px-6 rounded-xl font-bold text-sm tracking-wide transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-md active:scale-[0.98]"
             style={{
@@ -204,7 +208,7 @@ export default function ProductActions({
           <button
             type="button"
             id="btn-buy-now"
-            disabled={isPurchaseDisabled}
+            disabled={isPurchaseDisabled || adding}
             onClick={handleBuyNow}
             className="w-full flex items-center justify-center h-12 px-6 rounded-xl font-bold text-sm tracking-wide transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary hover:bg-neutral-100 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
             style={{

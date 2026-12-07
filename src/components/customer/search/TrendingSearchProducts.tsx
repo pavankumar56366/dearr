@@ -18,7 +18,7 @@ export function TrendingSearchProducts({
   return (
     <div className="w-full pt-4">
       <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-4">
-        Trending 3D Prints
+        Trending Products
       </h3>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">

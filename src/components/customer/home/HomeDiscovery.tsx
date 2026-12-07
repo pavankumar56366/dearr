@@ -1,5 +1,7 @@
 "use client";
 
+import { useAutoRail } from "./AutoRail";
+import { ProductMatches } from "../search/ProductMatches";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -16,6 +18,7 @@ export interface CollectionSlide {
 export function CollectionHero({ slides }: { slides: CollectionSlide[] }) {
   const rail = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
+  useAutoRail(rail, slides.length);
   if (!slides.length) return null;
   return (
     <section
@@ -103,42 +106,13 @@ export function HomeSearch({
 }: {
   categories: { name: string; slug: string }[];
 }) {
+  const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const [recent, setRecent] = useState<string[]>([]);
-  const loadRecent = () => {
-    try {
-      const stored: unknown = JSON.parse(
-        localStorage.getItem("dearr.home.searches") || "[]",
-      );
-      if (Array.isArray(stored))
-        setRecent(
-          stored.filter((item) => typeof item === "string").slice(0, 5),
-        );
-    } catch {
-      /* Storage is optional. */
-    }
-  };
   return (
     <form
       action="/shop"
       role="search"
-      className="rounded-xl border border-neutral-200 bg-white px-3"
-      onSubmit={(event) => {
-        const term = String(
-          new FormData(event.currentTarget).get("q") ?? "",
-        ).trim();
-        if (term)
-          try {
-            localStorage.setItem(
-              "dearr.home.searches",
-              JSON.stringify(
-                [term, ...recent.filter((item) => item !== term)].slice(0, 5),
-              ),
-            );
-          } catch {
-            /* Continue to search. */
-          }
-      }}
+      className="rounded-3xl border border-neutral-200 bg-white px-3"
     >
       <div className="flex h-11 items-center gap-2">
         <button aria-label="Search products" type="submit" className="p-1">
@@ -148,16 +122,11 @@ export function HomeSearch({
           aria-label="Search the catalog"
           name="q"
           type="search"
-          list="dearr-recent"
-          onFocus={loadRecent}
+          value={query}
+          onChange={event => setQuery(event.target.value)}
           className="min-w-0 flex-1 text-sm"
           placeholder="Search lamps, keychains, idols…"
         />
-        <datalist id="dearr-recent">
-          {recent.map((term) => (
-            <option key={term} value={term} />
-          ))}
-        </datalist>
         <button
           aria-label="Search filters"
           aria-expanded={open}
@@ -180,6 +149,7 @@ export function HomeSearch({
           </svg>
         </button>
       </div>
+      {query.trim() && <ProductMatches query={query} />}
       {open && (
         <div className="flex flex-wrap items-center gap-2 border-t border-neutral-100 py-2 text-sm">
           <select name="cat" aria-label="Category" className="min-w-0 flex-1">

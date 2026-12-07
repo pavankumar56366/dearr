@@ -142,6 +142,58 @@ function clearStoredGuestCart() {
   } catch {}
 }
 
+function appendGuestItem(
+  previous: CartItem[],
+  ...[product, quantity = 1, variant, color]: Parameters<CartContextType["addItem"]>
+): CartItem[] {
+  const sampleProd = product as SampleProduct;
+  const effectiveStock = variant?.stockQuantity ?? sampleProd.stockQuantity ?? 10;
+  const effectivePrice = variant?.price ?? sampleProd.price ?? 0;
+  const variantKey =
+    color && variant
+      ? `color-${color.id}-var-${variant.id}`
+      : color
+      ? `color-${color.id}`
+      : variant
+      ? `var-${variant.id}`
+      : "default";
+  const compositeId = `${product.id}-${variantKey}`;
+
+  const existingIndex = previous.findIndex((item) => item.id === compositeId);
+  const nextQuantity = (previous[existingIndex]?.quantity ?? 0) + quantity;
+  if (!Number.isInteger(quantity) || quantity < 1 || nextQuantity > Math.min(effectiveStock, 10)) {
+    throw new Error(`You can add up to ${Math.min(effectiveStock, 10)} of this item in total.`);
+  }
+  if (existingIndex > -1) {
+    const existing = previous[existingIndex];
+    const updated = [...previous];
+    updated[existingIndex] = { ...existing, quantity: nextQuantity };
+    return updated;
+  }
+
+  const newItem: CartItem = {
+    id: compositeId,
+    productId: product.id,
+    slug: sampleProd.slug || `product-${product.id}`,
+    name: sampleProd.name || "Product",
+    image: color?.image || sampleProd.image || "/product-samples/1.jpeg",
+    category: sampleProd.category || "3D Printing",
+    price: effectivePrice,
+    compareAtPrice: sampleProd.compareAtPrice ?? null,
+    quantity,
+    stockQuantity: effectiveStock,
+    variantId: variant?.id,
+    variantName: variant?.name,
+    colorId: color?.id,
+    colorName: color?.name,
+    colorHex: color?.hex,
+    sku: (variant as any)?.sku || color?.sku,
+    isActive: true,
+    codEnabled: sampleProd.codEnabled !== undefined ? Boolean(sampleProd.codEnabled) : true,
+  };
+  return [newItem, ...previous];
+}
+
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { isLoggedIn, isLoading: isAuthLoading } = useAuth();
 
@@ -150,13 +202,24 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(false);
   const hasMergedRef = React.useRef(false);
 
+  const [guestReady, setGuestReady] = useState(false);
+  const guestItemsRef = React.useRef<CartItem[]>([]);
+  const commitGuestCart = useCallback((next: CartItem[]) => {
+    guestItemsRef.current = next;
+    storeGuestCart(next);
+    setItems(next);
+  }, []);
+  const refreshVersion = React.useRef(0);
+
   // Load guest cart on initial mount if unauthenticated
   useEffect(() => {
     if (!isLoggedIn && !isAuthLoading) {
-      const stored = getStoredGuestCart();
-      if (stored.length > 0 && items.length === 0) {
-        setItems(stored);
-      }
+      guestItemsRef.current = getStoredGuestCart();
+      setItems(guestItemsRef.current);
+      setServerTotals(null);
+      setGuestReady(true);
+    } else {
+      setGuestReady(false);
     }
   }, [isLoggedIn, isAuthLoading]);
 
@@ -167,6 +230,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const version = ++refreshVersion.current;
     try {
       setIsLoading(true);
       const res = await fetch("/api/cart", {
@@ -177,7 +241,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
       if (res.ok) {
         const data = await res.json();
-        if (data.ok && data.cart) {
+        if (data.ok && data.cart && refreshVersion.current === version) {
           const mapped = (data.cart.items || []).map(mapApiCartItem);
           setItems(mapped);
           setServerTotals(data.cart.totals);
@@ -199,13 +263,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         hasMergedRef.current = true;
         (async () => {
           // Check for any guest items in state or storage
-          const guestItems = items.length > 0 ? items : getStoredGuestCart();
+          const guestItems = getStoredGuestCart();
+          let remaining = [...guestItems];
           if (guestItems.length > 0) {
             for (const guestItem of guestItems) {
               const productId = guestItem.productId || (guestItem as any).id;
               if (productId) {
                 try {
-                  await fetch("/api/cart/items", {
+                  const response = await fetch("/api/cart/items", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     credentials: "same-origin",
@@ -216,12 +281,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                       quantity: guestItem.quantity || 1,
                     }),
                   });
+                  if (response.ok) {
+                    remaining = remaining.filter(item => item !== guestItem);
+                    if (remaining.length) storeGuestCart(remaining);
+                    else clearStoredGuestCart();
+                  }
                 } catch {
-                  // Silently ignore single item failure (e.g. stock or inactive) so remaining items merge
+                  // Retain unconfirmed items for a later sign-in.
                 }
               }
             }
-            clearStoredGuestCart();
           }
           await refreshCart();
         })();
@@ -232,13 +301,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       hasMergedRef.current = false;
     }
   }, [isLoggedIn, isAuthLoading, refreshCart]);
-
-  // Persist guest cart when unauthenticated
-  useEffect(() => {
-    if (!isLoggedIn && !isAuthLoading && items.length > 0) {
-      storeGuestCart(items);
-    }
-  }, [items, isLoggedIn, isAuthLoading]);
 
   // Decimal-safe subtotal calculation (rounded to 2 decimal places)
   const subtotal = useMemo(() => {
@@ -274,6 +336,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       variant?: SampleProductVariant | { id: string; name?: string; price?: number | null; stockQuantity?: number },
       color?: { id: string; name: string; hex: string; sku?: string | null; image?: string | null }
     ) => {
+      if (isAuthLoading || (!isLoggedIn && !guestReady)) throw new Error("Your cart is loading. Please try again.");
       if (isLoggedIn) {
         try {
           const res = await fetch("/api/cart/items", {
@@ -289,66 +352,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           });
           const data = await res.json();
           if (res.ok && data.ok && data.cart) {
+            refreshVersion.current++;
             setItems((data.cart.items || []).map(mapApiCartItem));
             setServerTotals(data.cart.totals);
             return;
           }
-          if (data?.error) {
-            throw new Error(data.error);
-          }
+          throw new Error(data?.error || "Could not update your cart. Please try again.");
         } catch (err: any) {
           throw err;
         }
       }
 
-      // Guest / Demo Fallback
-      const sampleProd = product as SampleProduct;
-      const effectiveStock = variant?.stockQuantity ?? sampleProd.stockQuantity ?? 10;
-      const effectivePrice = variant?.price ?? sampleProd.price ?? 0;
-      const variantKey =
-        color && variant
-          ? `color-${color.id}-var-${variant.id}`
-          : color
-          ? `color-${color.id}`
-          : variant
-          ? `var-${variant.id}`
-          : "default";
-      const compositeId = `${product.id}-${variantKey}`;
-
-      setItems((prev) => {
-        const existingIndex = prev.findIndex((item) => item.id === compositeId);
-        if (existingIndex > -1) {
-          const existing = prev[existingIndex];
-          const newQty = Math.min(existing.quantity + quantity, effectiveStock);
-          const updated = [...prev];
-          updated[existingIndex] = { ...existing, quantity: newQty };
-          return updated;
-        }
-
-        const newItem: CartItem = {
-          id: compositeId,
-          productId: product.id,
-          slug: sampleProd.slug || `product-${product.id}`,
-          name: sampleProd.name || "Product",
-          image: color?.image || sampleProd.image || "/product-samples/1.jpeg",
-          category: sampleProd.category || "3D Printing",
-          price: effectivePrice,
-          compareAtPrice: sampleProd.compareAtPrice ?? null,
-          quantity: Math.min(quantity, effectiveStock),
-          stockQuantity: effectiveStock,
-          variantId: variant?.id,
-          variantName: variant?.name,
-          colorId: color?.id,
-          colorName: color?.name,
-          colorHex: color?.hex,
-          sku: (variant as any)?.sku || color?.sku,
-          isActive: true,
-          codEnabled: sampleProd.codEnabled !== undefined ? Boolean(sampleProd.codEnabled) : true,
-        };
-        return [newItem, ...prev];
-      });
+      commitGuestCart(appendGuestItem(guestItemsRef.current, product, quantity, variant, color));
     },
-    [isLoggedIn]
+    [isLoggedIn, isAuthLoading, guestReady, commitGuestCart]
   );
 
   const addBatchItems = useCallback(
@@ -362,6 +379,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     ) => {
       if (!batch || batch.length === 0) return;
 
+      if (isAuthLoading || (!isLoggedIn && !guestReady)) throw new Error("Your cart is loading. Please try again.");
       if (isLoggedIn) {
         try {
           const res = await fetch("/api/cart/items", {
@@ -379,24 +397,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           });
           const data = await res.json();
           if (res.ok && data.ok && data.cart) {
+            refreshVersion.current++;
             setItems((data.cart.items || []).map(mapApiCartItem));
             setServerTotals(data.cart.totals);
             return;
           }
-          if (data?.error) {
-            throw new Error(data.error);
-          }
+          throw new Error(data?.error || "Could not update your cart. Please try again.");
         } catch (err: any) {
           throw err;
         }
       }
 
-      // Guest fallback: add each sequentially
-      for (const it of batch) {
-        await addItem(it.product, it.quantity, it.variant, it.color);
-      }
+      const next = batch.reduce((cart, item) =>
+        appendGuestItem(cart, item.product, item.quantity, item.variant, item.color), guestItemsRef.current);
+      commitGuestCart(next);
     },
-    [isLoggedIn, addItem]
+    [isLoggedIn, isAuthLoading, guestReady, commitGuestCart]
   );
 
   const updateQuantity = useCallback(
@@ -411,30 +427,27 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           });
           const data = await res.json();
           if (res.ok && data.ok && data.cart) {
+            refreshVersion.current++;
             setItems((data.cart.items || []).map(mapApiCartItem));
             setServerTotals(data.cart.totals);
             return;
           }
-          if (data?.error) {
-            throw new Error(data.error);
-          }
+          throw new Error(data?.error || "Could not update your cart. Please try again.");
         } catch (err: any) {
           throw err;
         }
       }
 
       // Guest / Demo Fallback
-      setItems((prev) => {
-        return prev.map((item) => {
+      commitGuestCart(guestItemsRef.current.map((item) => {
           if (item.id === itemId) {
             const bounded = Math.max(1, Math.min(newQuantity, item.stockQuantity || 1));
             return { ...item, quantity: bounded };
           }
           return item;
-        });
-      });
+      }));
     },
-    [isLoggedIn]
+    [isLoggedIn, commitGuestCart]
   );
 
   const removeItem = useCallback(
@@ -447,6 +460,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           });
           const data = await res.json();
           if (res.ok && data.ok && data.cart) {
+            refreshVersion.current++;
             setItems((data.cart.items || []).map(mapApiCartItem));
             setServerTotals(data.cart.totals);
             return;
@@ -456,9 +470,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      setItems((prev) => prev.filter((item) => item.id !== itemId));
+      if (isLoggedIn) await refreshCart();
+      else commitGuestCart(guestItemsRef.current.filter(item => item.id !== itemId));
     },
-    [isLoggedIn]
+    [isLoggedIn, commitGuestCart, refreshCart]
   );
 
   const clearCart = useCallback(async () => {
@@ -479,9 +494,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    setItems([]);
+    if (isLoggedIn) await refreshCart();
+    else commitGuestCart([]);
     setServerTotals(null);
-  }, [isLoggedIn]);
+  }, [isLoggedIn, commitGuestCart, refreshCart]);
 
   const value = useMemo(
     () => ({

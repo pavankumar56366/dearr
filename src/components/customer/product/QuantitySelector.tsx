@@ -67,7 +67,9 @@ export default function QuantitySelector({
           className="w-12 text-center text-sm font-bold"
           style={{ color: "var(--color-neutral-900)" }}
         >
-          {disabled ? 0 : quantity}
+          <span key={disabled ? 0 : quantity} className="quantity-value inline-block">
+            {disabled ? 0 : quantity}
+          </span>
         </span>
 
         <button

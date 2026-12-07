@@ -20,6 +20,7 @@ export interface WishlistProductSummary {
   isActive: boolean;
   stockQuantity: number;
   isAvailable: boolean;
+  requiresOptions?: boolean;
 }
 
 export interface WishlistItem {
@@ -187,6 +188,9 @@ export async function getWishlistForUser(userId: string): Promise<WishlistRecord
        p.stock_quantity AS p_stock_quantity,
        p.is_featured AS p_is_featured,
        p.is_active AS p_is_active,
+       (p.has_colors OR EXISTS (
+         SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.is_active = 1
+       )) AS requires_options,
        c.name AS category_name,
        c.slug AS category_slug,
        (
@@ -227,6 +231,7 @@ export async function getWishlistForUser(userId: string): Promise<WishlistRecord
       image: primaryImg,
       category: isAvailable ? row.category_name || null : null,
       categorySlug: isAvailable ? row.category_slug || null : null,
+      requiresOptions: Boolean(row.requires_options),
       isFeatured: isAvailable ? Boolean(row.p_is_featured) : false,
       isActive: isAvailable,
       stockQuantity: isAvailable ? Number(row.p_stock_quantity || 0) : 0,
@@ -280,6 +285,9 @@ export async function addProductToWishlist(
        p.stock_quantity,
        p.is_featured,
        p.is_active,
+       (p.has_colors OR EXISTS (
+         SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.is_active = 1
+       )) AS requires_options,
        c.name AS category_name,
        c.slug AS category_slug,
        (
@@ -331,6 +339,7 @@ export async function addProductToWishlist(
     image: toPublicUrl(pRow.primary_image),
     category: pRow.category_name || null,
     categorySlug: pRow.category_slug || null,
+    requiresOptions: Boolean(pRow.requires_options),
     isFeatured: Boolean(pRow.is_featured),
     isActive: true,
     stockQuantity: Number(pRow.stock_quantity || 0),

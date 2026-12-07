@@ -112,7 +112,7 @@ export function MobileBottomNav({
                 <Icon size={18} className="shrink-0" />
                 {isActive && (
                   <span
-                    className="text-xs font-semibold whitespace-nowrap"
+                    className="animate-in fade-in text-xs font-semibold whitespace-nowrap"
                     style={{ color: "var(--color-neutral-900)" }}
                   >
                     {dest.label}

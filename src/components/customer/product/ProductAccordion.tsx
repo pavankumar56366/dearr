@@ -142,21 +142,25 @@ export default function ProductAccordion() {
               </span>
             </button>
 
-            {isOpen && (
-              <div
-                id={contentId}
-                role="region"
-                aria-labelledby={buttonId}
-                className="px-4 pb-4 sm:px-5 sm:pb-5 pt-1 animate-in fade-in duration-150"
-              >
-                <div
-                  className="p-3.5 rounded-xl border border-neutral-100"
-                  style={{ background: "var(--color-canvas)" }}
-                >
-                  {item.content}
+            <div
+              id={contentId}
+              role="region"
+              aria-labelledby={buttonId}
+              inert={!isOpen}
+              data-open={isOpen}
+              className="product-disclosure"
+            >
+              <div className="min-h-0 overflow-hidden">
+                <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-1">
+                  <div
+                    className="p-3.5 rounded-xl border border-neutral-100"
+                    style={{ background: "var(--color-canvas)" }}
+                  >
+                    {item.content}
+                  </div>
                 </div>
               </div>
-            )}
+            </div>
           </div>
         );
       })}

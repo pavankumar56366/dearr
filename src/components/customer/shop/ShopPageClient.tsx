@@ -26,7 +26,8 @@ import ProductCard from "@/components/customer/home/ProductCard";
 import { HeartIcon } from "@/components/customer/Icons";
 import { useCart } from "@/context/CartContext";
 import { getProductPrimaryImage, isUploadPath } from "@/lib/product-image";
-import ShopSidebar from "./ShopSidebar";
+
+import { hasCatalogStock } from "@/lib/catalog-availability";
 import ShopToolbar from "./ShopToolbar";
 import type { SortOption, ViewMode } from "./ShopToolbar";
 import MobileFilterSheet from "./MobileFilterSheet";
@@ -334,7 +335,7 @@ export default function ShopPageClient({
 
     // Stock filter
     if (showInStock) {
-      results = results.filter((p) => p.isActive !== false && (p.stockQuantity ?? 0) > 0);
+      results = results.filter(hasCatalogStock);
     }
 
     // Sort
@@ -570,50 +571,11 @@ export default function ShopPageClient({
       </div>
 
       {/* ─── Mobile Category Chips + Filter Button ────────────── */}
-      <div className="lg:hidden">
+      <div className="min-w-0">
         <div
           className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center gap-2 overflow-x-auto scrollbar-hide"
           style={{ WebkitOverflowScrolling: "touch" }}
         >
-          {/* Filter Button */}
-          <button
-            type="button"
-            onClick={() => setMobileFilterOpen(true)}
-            className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-colors border"
-            style={{
-              borderColor: "var(--color-neutral-300)",
-              background: "var(--color-surface)",
-              color: "var(--color-neutral-700)",
-            }}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-            </svg>
-            Filters
-            {activeFilterChips.length > 0 && (
-              <span
-                className="w-4.5 h-4.5 rounded-full text-[10px] font-bold flex items-center justify-center"
-                style={{
-                  background: "var(--color-primary)",
-                  color: "var(--color-neutral-900)",
-                  minWidth: "18px",
-                  height: "18px",
-                }}
-              >
-                {activeFilterChips.length}
-              </span>
-            )}
-          </button>
-
           {/* Horizontal category chips */}
           <button
             type="button"
@@ -664,16 +626,6 @@ export default function ShopPageClient({
       {/* ─── Main Content ─────────────────────────────────────── */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
         <div className="flex gap-8">
-          {/* Desktop Sidebar */}
-          <ShopSidebar
-            activeCategory={activeCategory}
-            onCategoryChange={handleCategoryChange}
-            showInStock={showInStock}
-            onStockToggle={handleStockToggle}
-            products={allProducts}
-            categories={categories}
-          />
-
           {/* Product Grid Area */}
           <div className="flex-1 min-w-0">
             {fetchError && (
@@ -692,8 +644,8 @@ export default function ShopPageClient({
             {/* Toolbar */}
             <ShopToolbar
               totalResults={pagination.totalCount || filteredProducts.length}
-              sortBy={sortBy}
-              onSortChange={handleSortChange}
+              onOpenFilter={() => setMobileFilterOpen(true)}
+              filterCount={activeFilterChips.length + Number(sortBy !== "featured")}
               viewMode={viewMode}
               onViewModeChange={setViewMode}
             />
@@ -708,14 +660,14 @@ export default function ShopPageClient({
               />
             ) : viewMode === "grid" ? (
               /* ─── Grid View ───────────────────────────────── */
-              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
+              <div className="catalog-results grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
                 {filteredProducts.map((product) => (
                   <ProductCard key={product.id} product={product} />
                 ))}
               </div>
             ) : (
               /* ─── List View ───────────────────────────────── */
-              <div className="space-y-3">
+              <div className="catalog-results space-y-3">
                 {filteredProducts.map((product) => (
                   <ListProductCard key={product.id} product={product} />
                 ))}
@@ -784,6 +736,8 @@ export default function ShopPageClient({
 
       {/* Mobile Filter Sheet */}
       <MobileFilterSheet
+        sortBy={sortBy}
+        onSortChange={handleSortChange}
         isOpen={mobileFilterOpen}
         onClose={() => setMobileFilterOpen(false)}
         activeCategory={activeCategory}
@@ -800,6 +754,10 @@ export default function ShopPageClient({
 // ─── List View Product Card ──────────────────────────────────────────────────
 
 function ListProductCard({ product }: { product: any }) {
+  const router = useRouter();
+  const needsOptions = product.hasColors || product.variants?.some((v: { isActive: boolean }) => v.isActive);
+  const [adding, setAdding] = useState(false);
+  const [cartError, setCartError] = useState("");
   const { addItem } = useCart();
   const [isAdded, setIsAdded] = useState(false);
 
@@ -810,8 +768,7 @@ function ListProductCard({ product }: { product: any }) {
       ? product.category.name
       : product.category || "3D Printing";
 
-  const isOutOfStock =
-    product.isActive === false || (product.stockQuantity ?? 10) <= 0;
+  const isOutOfStock = !hasCatalogStock(product);
 
   const compareAt =
     product.compareAtPrice !== null && product.compareAtPrice !== undefined
@@ -931,23 +888,18 @@ function ListProductCard({ product }: { product: any }) {
             </button>
             <button
               type="button"
-              disabled={isOutOfStock}
-              onClick={() => {
-                if (isOutOfStock) return;
-                addItem(
-                  {
-                    ...product,
-                    price: currentPrice,
-                    compareAtPrice: compareAt,
-                    image: displayImage,
-                    category: categoryName,
-                    stockQuantity: product.stockQuantity ?? 10,
-                    isActive: !isOutOfStock,
-                  } as any,
-                  1
-                );
-                setIsAdded(true);
-                setTimeout(() => setIsAdded(false), 2000);
+              disabled={isOutOfStock || adding}
+              onClick={async () => {
+                if (needsOptions) { router.push("/product/" + product.slug); return; }
+                setAdding(true);
+                setCartError("");
+                try {
+                  await addItem({ ...product, image: displayImage, category: categoryName }, 1);
+                  setIsAdded(true);
+                  setTimeout(() => setIsAdded(false), 2000);
+                } catch (error) {
+                  setCartError(error instanceof Error ? error.message : "Could not add to cart.");
+                } finally { setAdding(false); }
               }}
               className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
                 isOutOfStock
@@ -971,10 +923,11 @@ function ListProductCard({ product }: { product: any }) {
                   : {}
               }
             >
-              {isAdded ? "Added!" : isOutOfStock ? "Out of Stock" : "Add to Cart"}
+              {isAdded ? "Added!" : isOutOfStock ? "Out of Stock" : needsOptions ? "Choose options" : "Add to Cart"}
             </button>
           </div>
         </div>
+        {cartError && <p role="status" className="text-xs">{cartError}</p>}
       </div>
     </article>
   );

@@ -250,12 +250,12 @@ test("/api/categories supports ?popular=true and limits to at most 3 popular cat
   assert(code.includes("recordCategoryView"), "Must support POST to record category view");
 });
 
-test("SearchSuggestions and SearchOverlay limit browse categories to at most 3", () => {
-  const overlayCode = fs.readFileSync(path.join(ROOT, "src/components/customer/SearchOverlay.tsx"), "utf8");
-  const suggestionsCode = fs.readFileSync(path.join(ROOT, "src/components/customer/search/SearchSuggestions.tsx"), "utf8");
-  assert(overlayCode.includes("fetch(\"/api/categories?popular=true&limit=3\")"), "Overlay must query at most 3 popular categories");
-  assert(overlayCode.includes("categories={popularCategories}"), "Overlay must pass popularCategories");
-  assert(suggestionsCode.includes("const displayedCategories = (categories || []).slice(0, 3)"), "Suggestions must slice categories to at most 3");
+test("Search overlay replaces discovery with live product matches while typing", () => {
+  const overlay = fs.readFileSync(path.join(ROOT, "src/components/customer/SearchOverlay.tsx"), "utf8");
+  const suggestions = fs.readFileSync(path.join(ROOT, "src/components/customer/search/SearchSuggestions.tsx"), "utf8");
+  assert(!suggestions.includes("Browse Categories"), "Category browsing belongs on the shop page");
+  assert(!overlay.includes("/api/categories?popular"), "Search should not request unused categories");
+  assert(overlay.includes("query.trim() ? <ProductMatches"), "Typing should replace discovery with product names");
 });
 
 test("Shop page records browsing event when customer filters by category", () => {

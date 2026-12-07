@@ -1,6 +1,7 @@
+import { CategoryRail } from "@/components/customer/home/AutoRail";
 import Image from "next/image";
 import Link from "next/link";
-import { Footer, ProductCard, ProductGrid } from "@/components/customer/home";
+import { Footer, ProductCard } from "@/components/customer/home";
 import {
   CollectionHero,
   CollectionOffer,
@@ -131,7 +132,7 @@ export default async function HomePage() {
                 View all →
               </Link>
             </div>
-            <div className="grid auto-cols-[calc((100%_-_2rem)/5)] grid-flow-col gap-2 overflow-x-auto pb-1 sm:auto-cols-[6.5rem]">
+            <CategoryRail count={tiles.length}>
               {tiles.map((cat) => {
                 const photo = categoryPhotos[cat.slug];
                 const image = photo
@@ -166,34 +167,17 @@ export default async function HomePage() {
                   </Link>
                 );
               })}
-            </div>
+            </CategoryRail>
           </section>
         )}
         <CollectionOffer offer={offer} fallback={fallback} />
-        {rail.length > 0 && (
-          <section aria-label="Featured products">
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className="font-bold">
-                {picks.length ? "Featured 3D Prints" : "New arrivals"}
-              </h2>
-              <Link href="/shop" className="text-xs underline">
-                Shop all →
-              </Link>
-            </div>
-            <div className="grid auto-cols-[max(7rem,30%)] grid-flow-col items-stretch gap-2 overflow-x-auto pb-2 sm:auto-cols-[23%]">
-              {rail.map((product) => (
-                <ProductCard key={product.id} product={product} compact />
-              ))}
-            </div>
-          </section>
-        )}
       </div>
-      {picks.length > 0 && (
-        <ProductGrid
-          title="New arrivals"
-          viewAllHref="/shop?sort=newest"
-          products={arrivals}
-        />
+      {arrivals.length > 0 && (
+        <section aria-label="Products" className="mx-auto max-w-6xl px-3 pb-6 sm:px-6">
+          <div className="catalog-results grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {arrivals.map(product => <ProductCard key={product.id} product={product} />)}
+          </div>
+        </section>
       )}
       <Footer />
     </main>
