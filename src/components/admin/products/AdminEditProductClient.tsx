@@ -5,7 +5,7 @@ import { getAdminProductBySlug } from "@/lib/admin-catalog";
 import { type SampleProduct } from "@/data/sample-products";
 import { AdminProductForm } from "./AdminProductForm";
 import { AdminProductNotFound } from "./AdminProductNotFound";
-import { getProductPrimaryImage, getProductGalleryImages } from "@/lib/product-image";
+import { getProductPrimaryImage, getProductGalleryImages, normalizeImageUrl } from "@/lib/product-image";
 
 interface AdminEditProductClientProps {
   slug: string;
@@ -27,6 +27,10 @@ function mapApiProductToSampleProduct(p: any): SampleProduct {
         : null,
     image: primaryImg,
     images: allImages,
+    sharedImages: Array.isArray(p.images)
+      ? p.images.filter((img: any) => typeof img === "string" || !(img.colorId ?? img.color_id))
+          .map((img: unknown) => normalizeImageUrl(img, "")).filter(Boolean)
+      : allImages,
     category: p.category?.name || p.categoryName || p.categorySlug || "3D Printing",
     categorySlug: p.category?.slug || p.categorySlug || "3d-printing",
     isFeatured: Boolean(p.isFeatured),

@@ -260,7 +260,14 @@ export function AdminProductForm({
     return [];
   });
   const [sharedImages, setSharedImages] = useState<ProductImageItem[]>(() => {
-    return initialImages;
+    if (!initialProduct?.sharedImages) return initialImages;
+    return initialProduct.sharedImages.map((url, index) => ({
+      id: `shared-existing-${index}`,
+      url,
+      name: `${initialProduct.name} - Shared Photo ${index + 1}`,
+      isPrimary: index === 0,
+      isExisting: true,
+    }));
   });
   const [enablePriceOverrides, setEnablePriceOverrides] = useState<boolean>(() => {
     return Boolean(
@@ -699,7 +706,7 @@ export function AdminProductForm({
         }
 
         // 1a. Upload Shared Images
-        const effectiveShared = sharedImages.length > 0 ? sharedImages : images;
+        const effectiveShared = sharedImages;
         for (let i = 0; i < effectiveShared.length; i++) {
           const img = effectiveShared[i];
           const storagePath = await uploadImageItem(img, `${title.trim()} - Shared Photo ${i + 1}`);

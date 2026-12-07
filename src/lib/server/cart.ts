@@ -241,8 +241,14 @@ export async function getOrCreateActiveCartForUser(userId: string): Promise<{
 export async function getCartForUser(userId: string): Promise<CartRecord> {
   const cart = await getOrCreateActiveCartForUser(userId);
 
-  // Load cart items belonging exclusively to this active cart
-  const itemRows = await query<any[]>(
+  return readCart(cart);
+}
+
+async function readCart(
+  cart: Awaited<ReturnType<typeof getOrCreateActiveCartForUser>>,
+  connection?: PoolConnection
+): Promise<CartRecord> {
+  const sql =
     `SELECT
        ci.id AS item_id,
        ci.cart_id,
@@ -304,9 +310,11 @@ export async function getCartForUser(userId: string): Promise<CartRecord> {
      LEFT JOIN product_variants pv ON ci.variant_id = pv.id
      LEFT JOIN product_colors pc ON ci.color_id = pc.id
      WHERE crt.id = ? AND crt.user_id = ? AND crt.status = 'active'
-     ORDER BY ci.created_at DESC`,
-    [cart.id, cart.userId]
-  );
+     ORDER BY ci.created_at DESC`;
+  const params = [cart.id, cart.userId];
+  const itemRows = connection
+    ? (await connection.execute<any[]>(sql, params))[0]
+    : await query<any[]>(sql, params);
 
   const now = new Date();
   const items: CartItemRecord[] = await Promise.all(
@@ -354,7 +362,7 @@ export async function getCartForUser(userId: string): Promise<CartRecord> {
       let discountAmountPerUnit = 0;
       if (isProductActive && row.p_id) {
         try {
-          const discountResult = await getApplicableDiscountForProduct(row.p_id, now);
+          const discountResult = await getApplicableDiscountForProduct(row.p_id, now, connection);
           if (discountResult && discountResult.discount) {
             const calc = computeDiscountAmount(discountResult.discount, unitPrice);
             discountAmountPerUnit = calc.discountAmount;
@@ -649,14 +657,14 @@ export async function addCartItemsBatch(
 
   const cart = await getOrCreateActiveCartForUser(cleanUserId);
 
-  await withTransaction(async (conn) => {
+  return withTransaction(async (conn) => {
+    await conn.execute("SELECT id FROM carts WHERE id = ? FOR UPDATE", [cart.id]);
     for (const it of items) {
       await addSingleCartItemInternal(conn, cart.id, it);
     }
     await conn.execute("UPDATE carts SET updated_at = NOW() WHERE id = ?", [cart.id]);
+    return readCart({ ...cart, updatedAt: new Date() }, conn);
   });
-
-  return await getCartForUser(cleanUserId);
 }
 
 /**

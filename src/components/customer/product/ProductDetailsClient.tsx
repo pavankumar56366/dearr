@@ -247,9 +247,8 @@ export default function ProductDetailsClient({
   // Selected variant
   const currentVariant = useMemo(() => {
     if (!hasVariants) return undefined;
-    return availableVariants.find((v) => v.id === selectedVariantId) ||
-           productVariants.find((v) => v.id === selectedVariantId);
-  }, [hasVariants, availableVariants, productVariants, selectedVariantId]);
+    return availableVariants.find((v) => v.id === selectedVariantId);
+  }, [hasVariants, availableVariants, selectedVariantId]);
 
   // Authoritative price calculation:
   // 1. Variant price (strictly preserves 0!)
@@ -476,8 +475,9 @@ export default function ProductDetailsClient({
 
   // Add to Cart Action
   const handleAddToCart = async () => {
-    if (isOutOfStock) return;
-    if (hasVariants && !selectedVariantId) return;
+    if (isOutOfStock || (hasVariants && !currentVariant)) {
+      throw new Error("Select an available product option.");
+    }
 
     if (hasVariants) {
       // Combination product or variant-only product
