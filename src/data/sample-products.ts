@@ -53,6 +53,7 @@ export interface SampleProduct {
   compareAtPrice: number | null;
   image: string;
   images?: string[];
+  sharedImages?: string[];
   category: string;
   categorySlug: string;
   rawCategorySlug?: string;

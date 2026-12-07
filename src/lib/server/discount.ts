@@ -1,5 +1,6 @@
 import "server-only";
 import crypto from "crypto";
+import type { PoolConnection } from "mysql2/promise";
 import { query, withTransaction } from "./db";
 import { recordInternalEvent } from "./events";
 
@@ -549,13 +550,17 @@ export async function getActiveDiscounts(): Promise<Discount[]> {
  */
 export async function getApplicableDiscountForProduct(
   productId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  connection?: PoolConnection
 ): Promise<ApplicableDiscountResult | null> {
   const cleanProductId = productId?.trim();
   if (!cleanProductId) return null;
 
+  const read = async (sql: string, params: (string | number)[]) =>
+    connection ? (await connection.execute<any[]>(sql, params))[0] : query<any[]>(sql, params);
+
   // 1. Fetch product and its category
-  const productRows = await query<any[]>(
+  const productRows = await read(
     "SELECT id, price, category_id, is_active FROM products WHERE id = ? LIMIT 1",
     [cleanProductId]
   );
@@ -569,7 +574,7 @@ export async function getApplicableDiscountForProduct(
 
   // 2. Concurrently execute Product, Category, and Store-wide discount lookups
   const [productDiscountRows, categoryDiscountRows, storeDiscountRows] = await Promise.all([
-    query<any[]>(
+    read(
       `
       SELECT d.*
       FROM discounts d
@@ -585,7 +590,7 @@ export async function getApplicableDiscountForProduct(
       [cleanProductId, nowStr, nowStr]
     ),
     categoryId
-      ? query<any[]>(
+      ? read(
           `
           SELECT d.*
           FROM discounts d
@@ -601,7 +606,7 @@ export async function getApplicableDiscountForProduct(
           [categoryId, nowStr, nowStr]
         )
       : Promise.resolve([]),
-    query<any[]>(
+    read(
       `
       SELECT d.*
       FROM discounts d
