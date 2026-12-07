@@ -116,13 +116,14 @@
 }
 
 html {
+  scroll-padding-block: 4.5rem 6rem;
   background-color: var(--color-canvas);
   color: var(--color-neutral-700);
   font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -133,7 +134,7 @@ body {
   background-color: var(--color-canvas);
   color: var(--color-neutral-700);
   font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 h1,
@@ -395,16 +396,78 @@ a {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  main > section, main > form, [role="dialog"], .announcement-message {
+  :where(main > section, main > form, [role="dialog"], [role="alert"], .announcement-message) {
     animation: dearr-appear 220ms ease-out;
   }
-  :where(button, a, input, textarea, select) {
-    transition: background-color 150ms, border-color 150ms, color 150ms, box-shadow 150ms;
+  @layer base {
+    :where(button, a, input, textarea, select) {
+      transition: background-color 150ms, border-color 150ms, color 150ms, box-shadow 150ms;
+    }
   }
   button:enabled:active { scale: .98; }
   .announcement-message { animation-duration: 450ms; }
   @keyframes dearr-appear {
-    from { opacity: 0; translate: 0 4px; }
-    to { opacity: 1; translate: 0 0; }
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
+/* Existing storefront and admin entrance utilities share the same timing curve.
+   Animate transform separately from Tailwind's translate-based positioning. */
+@media (prefers-reduced-motion: no-preference) {
+  .animate-in {
+    --enter-x: 0px;
+    --enter-y: 0px;
+    --enter-scale: 1;
+    animation: dearr-enter var(--tw-duration, 180ms) cubic-bezier(.2,.7,.3,1);
+  }
+  .slide-in-from-bottom-2 { --enter-y: .5rem; }
+  .slide-in-from-bottom-3 { --enter-y: .75rem; }
+  .slide-in-from-left { --enter-x: -100%; }
+  .slide-in-from-left-2 { --enter-x: -.5rem; }
+  .zoom-in-95 { --enter-scale: .95; }
+
+  @keyframes dearr-enter {
+    from { opacity: 0; transform: translate(var(--enter-x), var(--enter-y)) scale(var(--enter-scale)); }
+  }
+
+  .product-disclosure { transition: grid-template-rows 180ms ease; }
+  .quantity-value { animation: dearr-enter-value 160ms ease-out; }
+  @keyframes dearr-enter-value {
+    from { opacity: .65; transform: translateY(2px); }
+  }
+
+  .wishlist-toggle svg { transition: scale 160ms ease-out; }
+  .wishlist-toggle[aria-pressed="true"] svg { scale: 1.12; }
+  :where(tbody tr) { transition: background-color 150ms ease; }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .interactive-card:hover, .interactive-card:focus-within { translate: 0 -2px; }
+}
+
+.product-disclosure { display: grid; grid-template-rows: 0fr; }
+.product-disclosure[data-open="true"] { grid-template-rows: 1fr; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .catalog-results > article {
+      animation: catalog-reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 35%;
+    }
+    .catalog-results > article:focus-within { animation: none; }
+    @keyframes catalog-reveal {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: none; }
+    }
   }
 }

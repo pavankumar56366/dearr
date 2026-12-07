@@ -157,7 +157,7 @@ export default function CartItemRow({
                 className="w-9 text-center text-xs font-bold"
                 style={{ color: "var(--color-neutral-900)" }}
               >
-                {item.quantity}
+                <span key={item.quantity} className="quantity-value inline-block">{item.quantity}</span>
               </span>
 
               <button

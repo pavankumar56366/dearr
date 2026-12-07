@@ -3,13 +3,13 @@
 import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { ProductMatches } from "./search/ProductMatches";
 import { SearchInput } from "./search/SearchInput";
 import { SearchSuggestions } from "./search/SearchSuggestions";
 import { TrendingSearchProducts } from "./search/TrendingSearchProducts";
 import { CloseIcon } from "./Icons";
 import {
   POPULAR_SEARCHES,
-  SEARCH_CATEGORIES,
   TRENDING_PRODUCTS,
   RECENT_SEARCHES,
 } from "./search/search-mock-data";
@@ -29,7 +29,6 @@ export function SearchOverlay({
   const router = useRouter();
   const [query, setQuery] = useState(initialQuery);
   const [trendingProducts, setTrendingProducts] = useState(TRENDING_PRODUCTS);
-  const [popularCategories, setPopularCategories] = useState(SEARCH_CATEGORIES.slice(0, 3));
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Load real trending products from MySQL orders & catalog data
@@ -65,34 +64,6 @@ export function SearchOverlay({
       }
     }
     loadTrending();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // Load popular categories from metrics / catalog (at most 3)
-  useEffect(() => {
-    let isMounted = true;
-    async function loadCategories() {
-      try {
-        const res = await fetch("/api/categories?popular=true&limit=3");
-        if (!res.ok) return;
-        const data = await res.json();
-        if (isMounted && data.ok && Array.isArray(data.categories) && data.categories.length > 0) {
-          const mapped = data.categories.slice(0, 3).map((c: any) => ({
-            id: c.id,
-            name: c.name,
-            slug: c.slug,
-            count: Number(c.productCount ?? c.viewCount ?? 0),
-          }));
-          setPopularCategories(mapped);
-        }
-      } catch {
-        // Fall back to baseline popular categories
-      }
-    }
-    loadCategories();
 
     return () => {
       isMounted = false;
@@ -267,11 +238,10 @@ export function SearchOverlay({
           </div>
 
           {/* Popular Searches & Browse Categories */}
+          {query.trim() ? <ProductMatches query={query} onSelect={onClose} /> : <>
           <SearchSuggestions
             onSelectQuery={handleSelectQuery}
-            onSelectCategory={onClose}
             popularSearches={POPULAR_SEARCHES}
-            categories={popularCategories}
             recentSearches={RECENT_SEARCHES}
           />
 
@@ -280,6 +250,7 @@ export function SearchOverlay({
             products={trendingProducts}
             onSelectProduct={onClose}
           />
+          </>}
         </div>
       </div>
     </div>

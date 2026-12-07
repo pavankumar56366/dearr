@@ -8,9 +8,9 @@ import { CartIcon, CloseIcon, CheckIcon } from "@/components/customer/Icons";
 import { normalizeImageUrl, isUploadPath } from "@/lib/product-image";
 
 interface WishlistItemCardProps {
-  product: SampleProduct;
+  product: SampleProduct & { requiresOptions?: boolean };
   onRemove: (productId: string) => void;
-  onAddToCart: (product: SampleProduct) => void;
+  onAddToCart: (product: SampleProduct) => Promise<boolean>;
 }
 
 /**
@@ -30,9 +30,10 @@ export default function WishlistItemCard({
   onRemove,
   onAddToCart,
 }: WishlistItemCardProps) {
+  const [adding, setAdding] = useState(false);
   const [isAdded, setIsAdded] = useState(false);
 
-  const isOutOfStock = !product.isActive || product.stockQuantity <= 0;
+  const isOutOfStock = !product.isActive || (!product.requiresOptions && product.stockQuantity <= 0);
   const hasDiscount =
     product.compareAtPrice !== null && product.compareAtPrice > product.price;
   const discountPercent = hasDiscount
@@ -41,10 +42,13 @@ export default function WishlistItemCard({
       )
     : null;
 
-  const handleAddToCart = () => {
-    if (isOutOfStock) return;
+  const handleAddToCart = async () => {
+    if (isOutOfStock || adding) return;
+    setAdding(true);
+    const added = await onAddToCart(product);
+    setAdding(false);
+    if (!added) return;
     setIsAdded(true);
-    onAddToCart(product);
     setTimeout(() => {
       setIsAdded(false);
     }, 2000);
@@ -52,7 +56,7 @@ export default function WishlistItemCard({
 
   return (
     <article
-      className="group relative flex flex-col rounded-2xl overflow-hidden transition-all duration-200 hover:shadow-lg"
+      className="interactive-card group relative flex flex-col rounded-2xl overflow-hidden transition-all duration-200 hover:shadow-lg"
       style={{
         background: "var(--color-surface)",
         border: "1px solid var(--color-neutral-100)",
@@ -167,9 +171,12 @@ export default function WishlistItemCard({
         </div>
 
         {/* Action Button: Add to Cart / Out of Stock */}
+        {product.requiresOptions && product.isActive ? (
+          <Link href={`/product/${product.slug}`} className="btn-base btn-primary mt-2 text-sm">Choose options</Link>
+        ) : (
         <button
           type="button"
-          disabled={isOutOfStock}
+          disabled={isOutOfStock || adding}
           onClick={handleAddToCart}
           aria-label={
             isOutOfStock
@@ -204,6 +211,7 @@ export default function WishlistItemCard({
             </>
           )}
         </button>
+        )}
       </div>
     </article>
   );

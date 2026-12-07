@@ -18,13 +18,13 @@ export type ViewMode = "grid" | "list";
 
 interface ShopToolbarProps {
   totalResults: number;
-  sortBy: SortOption;
-  onSortChange: (sort: SortOption) => void;
+  onOpenFilter: () => void;
+  filterCount: number;
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
 }
 
-const SORT_OPTIONS: { value: SortOption; label: string }[] = [
+export const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: "featured", label: "Featured" },
   { value: "newest", label: "Newest" },
   { value: "price-low", label: "Price: Low to High" },
@@ -34,8 +34,8 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
 
 export default function ShopToolbar({
   totalResults,
-  sortBy,
-  onSortChange,
+  onOpenFilter,
+  filterCount,
   viewMode,
   onViewModeChange,
 }: ShopToolbarProps) {
@@ -60,42 +60,10 @@ export default function ShopToolbar({
 
       {/* Right Side Controls */}
       <div className="flex items-center gap-3">
-        {/* Sort Dropdown */}
-        <div className="relative">
-          <select
-            id="shop-sort-select"
-            value={sortBy}
-            aria-label="Sort products by"
-            onChange={(e) => onSortChange(e.target.value as SortOption)}
-            className="appearance-none cursor-pointer text-sm font-medium pl-3 pr-8 py-2 rounded-xl transition-colors duration-150 focus:outline-none focus:ring-2"
-            style={{
-              border: "1px solid var(--color-neutral-300)",
-              background: "var(--color-surface)",
-              color: "var(--color-neutral-700)",
-            }}
-          >
-            {SORT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          {/* Custom chevron */}
-          <svg
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ color: "var(--color-neutral-500)" }}
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </div>
+        <button type="button" aria-haspopup="dialog" onClick={onOpenFilter}
+          className="rounded-full border border-neutral-300 bg-surface px-4 py-2 text-sm font-semibold">
+          Filter{filterCount > 0 ? ` (${filterCount})` : ""}
+        </button>
 
         {/* View Mode Toggle (hidden on small mobile) */}
         <div

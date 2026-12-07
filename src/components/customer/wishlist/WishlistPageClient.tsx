@@ -17,7 +17,7 @@ export default function WishlistPageClient() {
   const { addItem } = useCart();
   const { isLoggedIn, isLoading: isAuthLoading } = useAuth();
 
-  const [wishlistItems, setWishlistItems] = useState<SampleProduct[]>([]);
+  const [wishlistItems, setWishlistItems] = useState<Array<SampleProduct & { requiresOptions?: boolean }>>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -54,7 +54,7 @@ export default function WishlistPageClient() {
 
       const data = await res.json();
       if (res.ok && data.ok && data.wishlist) {
-        const mappedProducts: SampleProduct[] = (data.wishlist.items || []).map(
+        const mappedProducts: Array<SampleProduct & { requiresOptions?: boolean }> = (data.wishlist.items || []).map(
           (item: any) => ({
             id: item.product.id,
             name: item.product.name,
@@ -68,6 +68,7 @@ export default function WishlistPageClient() {
             image: getProductPrimaryImage(item.product),
             category: item.product.category || "3D Printing",
             categorySlug: item.product.categorySlug || "3d-printing",
+            requiresOptions: Boolean(item.product.requiresOptions),
             isFeatured: Boolean(item.product.isFeatured),
             isActive: Boolean(item.product.isActive),
             stockQuantity: Number(item.product.stockQuantity || 0),
@@ -111,9 +112,13 @@ export default function WishlistPageClient() {
     }
   };
 
-  const handleAddToCart = (product: SampleProduct) => {
-    addItem(product, 1);
+  const handleAddToCart = async (product: SampleProduct) => {
+    try { await addItem(product, 1); } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not add to cart.");
+      return false;
+    }
     showToast(`Added "${product.name}" to your cart!`);
+    return true;
   };
 
   const handleClearAll = async () => {

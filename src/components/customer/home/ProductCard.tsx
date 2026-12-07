@@ -10,7 +10,9 @@ import { useAuth } from "@/context/AuthContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { getProductPrimaryImage, isUploadPath } from "@/lib/product-image";
 
-export interface ProductCardInput {
+import { hasCatalogStock, type CatalogAvailability } from "@/lib/catalog-availability";
+
+export interface ProductCardInput extends CatalogAvailability {
   id: string;
   name: string;
   slug: string;
@@ -22,7 +24,7 @@ export interface ProductCardInput {
   image?: string;
   images?: Array<{ url?: string; storagePath?: string; altText?: string | null } | string>;
   category?: string | { id?: string; name: string; slug?: string } | null;
-  [key: string]: any;
+  hasColors?: boolean;
 }
 
 /**
@@ -44,7 +46,7 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
 
   const [adding, setAdding] = useState(false);
   const [cartError, setCartError] = useState("");
-  const needsOptions = product.hasColors || product.variants?.some((variant: { isActive: boolean }) => variant.isActive);
+  const needsOptions = product.requiresOptions || product.hasColors || product.variants?.some((variant: { isActive: boolean }) => variant.isActive);
   const displayImage = getProductPrimaryImage(product);
 
   const categoryName =
@@ -52,8 +54,7 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
       ? product.category.name
       : product.category || "3D Printing";
 
-  const isOutOfStock =
-    product.isActive === false || (product.stockQuantity ?? 10) <= 0;
+  const isOutOfStock = !hasCatalogStock(product);
 
   const compareAt =
     product.compareAtPrice !== null && product.compareAtPrice !== undefined
@@ -95,7 +96,7 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
 
   return (
     <article
-      className="group relative flex flex-col rounded-2xl overflow-hidden transition-all duration-200 hover:shadow-lg"
+      className="interactive-card group relative flex flex-col rounded-2xl overflow-hidden transition-all duration-200 hover:shadow-lg"
       style={{
         background: "var(--color-surface)",
         border: "1px solid var(--color-neutral-100)",
@@ -145,17 +146,7 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
                   {discountPercent}% Off
                 </span>
               )}
-              {product.isFeatured && (
-                <span
-                  className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm"
-                  style={{
-                    background: "var(--color-primary)",
-                    color: "var(--color-neutral-900)",
-                  }}
-                >
-                  Featured
-                </span>
-              )}
+
             </>
           )}
         </div>}
@@ -164,7 +155,8 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
         <button
           type="button"
           onClick={handleWishlistClick}
-          className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 z-10 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:scale-110 shadow-sm cursor-pointer"
+          aria-pressed={isWishlisted}
+          className="wishlist-toggle absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 z-10 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:scale-110 shadow-sm cursor-pointer"
           style={{
             background: isWishlisted ? "rgba(255,255,255,0.98)" : "rgba(255,255,255,0.92)",
             backdropFilter: "blur(4px)",
@@ -234,8 +226,8 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
               await addItem({ ...product, image: displayImage, category: categoryName }, 1);
               setIsAdded(true);
               setTimeout(() => setIsAdded(false), 2000);
-            } catch {
-              setCartError("Could not add to cart. Try again.");
+            } catch (error) {
+              setCartError(error instanceof Error ? error.message : "Could not add to cart. Try again.");
             } finally {
               setAdding(false);
             }

@@ -7,6 +7,7 @@
  * Opens as a slide-up overlay on mobile, includes category list + in-stock toggle.
  */
 import { useState, useEffect, useCallback } from "react";
+import { SORT_OPTIONS, type SortOption } from "./ShopToolbar";
 import { CloseIcon } from "@/components/customer/Icons";
 
 const CATEGORY_ICON_MAP: Record<string, string> = {
@@ -20,6 +21,8 @@ const CATEGORY_ICON_MAP: Record<string, string> = {
 };
 
 interface MobileFilterSheetProps {
+  sortBy: SortOption;
+  onSortChange: (sort: SortOption) => void;
   isOpen: boolean;
   onClose: () => void;
   activeCategory: string;
@@ -31,6 +34,7 @@ interface MobileFilterSheetProps {
 }
 
 export default function MobileFilterSheet({
+  sortBy, onSortChange,
   isOpen,
   onClose,
   activeCategory,
@@ -105,7 +109,7 @@ export default function MobileFilterSheet({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 lg:hidden" id="mobile-filter-sheet">
+    <div role="dialog" aria-modal="true" aria-label="Filter products" className="fixed inset-0 z-50" id="mobile-filter-sheet">
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/40 backdrop-blur-sm animate-fade-in"
@@ -115,7 +119,7 @@ export default function MobileFilterSheet({
 
       {/* Sheet */}
       <div
-        className="absolute bottom-0 left-0 right-0 max-h-[80vh] overflow-y-auto animate-slide-up"
+        className="absolute bottom-0 left-0 right-0 mx-auto max-w-lg max-h-[80vh] overflow-y-auto animate-slide-up"
         style={{
           background: "var(--color-surface)",
           borderRadius: "var(--radius-sheet) var(--radius-sheet) 0 0",
@@ -149,6 +153,14 @@ export default function MobileFilterSheet({
             </button>
           </div>
         </div>
+
+        <label className="block px-5 pb-4 text-sm font-semibold">
+          Sort by
+          <select className="mt-2 block w-full rounded-xl border border-neutral-300 px-3 py-2" value={sortBy}
+            onChange={event => onSortChange(event.target.value as SortOption)}>
+            {SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
 
         {/* Categories */}
         <div className="px-5 pb-4">

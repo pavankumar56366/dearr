@@ -238,6 +238,68 @@ export default function ProductDetailsClient({
     }
   }, [hasColors, hasVariants, productColors, initialSelectedColor]);
 
+  // Color variant helpers
+  const activeColor = productColors.find((c) => c.id === activeColorId) || productColors[0];
+  const activeColorStock = activeColor ? (activeColor.availableStock ?? activeColor.stock ?? 0) : 0;
+  const isAllColorsOutOfStock =
+    hasColors && productColors.every((c) => (c.availableStock ?? c.stock ?? 0) <= 0);
+
+  // Selected variant
+  const currentVariant = useMemo(() => {
+    if (!hasVariants) return undefined;
+    return availableVariants.find((v) => v.id === selectedVariantId) ||
+           productVariants.find((v) => v.id === selectedVariantId);
+  }, [hasVariants, availableVariants, productVariants, selectedVariantId]);
+
+  // Authoritative price calculation:
+  // 1. Variant price (strictly preserves 0!)
+  // 2. Color price override (strictly preserves 0!)
+  // 3. Base product price
+  const effectiveDisplayPrice = useMemo(() => {
+    if (currentVariant && currentVariant.price !== null && currentVariant.price !== undefined) {
+      const vp = Number(currentVariant.price);
+      if (!isNaN(vp) && vp >= 0) return Math.round(vp * 100) / 100;
+    }
+    if (hasColors && activeColor && activeColor.priceOverride !== null && activeColor.priceOverride !== undefined) {
+      const cp = Number(activeColor.priceOverride);
+      if (!isNaN(cp) && cp >= 0) return Math.round(cp * 100) / 100;
+    }
+    const bp = Number(product?.price || 0);
+    return Math.max(0, Math.round((isNaN(bp) ? 0 : bp) * 100) / 100);
+  }, [currentVariant, hasColors, activeColor, product?.price]);
+
+  // Stock calculation:
+  // For variant products, stock is variant stockQuantity
+  // For color products without variants, stock is sum of color stock
+  // For simple products, stock is product?.stockQuantity
+  const maxStock = useMemo(() => {
+    if (hasVariants) {
+      return currentVariant ? Math.max(0, currentVariant.stockQuantity) : 0;
+    }
+    if (hasColors) {
+      return productColors.reduce((sum, c) => sum + (c.availableStock ?? c.stock ?? 0), 0);
+    }
+    return Math.max(0, product?.stockQuantity || 0);
+  }, [hasVariants, currentVariant, hasColors, productColors, product?.stockQuantity]);
+
+  // Overall out-of-stock determination
+  const isOutOfStock = useMemo(() => {
+    if (product?.isActive === false) return true;
+    if (hasVariants) {
+      if (!currentVariant) return true;
+      return currentVariant.isActive === false || currentVariant.stockQuantity <= 0;
+    }
+    if (hasColors) {
+      return isAllColorsOutOfStock;
+    }
+    return (product?.stockQuantity ?? 0) <= 0;
+  }, [product?.isActive, hasVariants, currentVariant, hasColors, isAllColorsOutOfStock, product?.stockQuantity]);
+
+  const unusedColors = useMemo(() => {
+    const used = new Set(colorRows.map((r) => r.colorId));
+    return productColors.filter((c) => !used.has(c.id));
+  }, [productColors, colorRows]);
+
   if (isLoading) {
     return (
       <div
@@ -306,63 +368,6 @@ export default function ProductDetailsClient({
   const mainImage =
     (Array.isArray(product.images) && (product.images[0]?.url || product.images[0]?.storagePath)) ||
     getProductPrimaryImage(product);
-
-  // Color variant helpers
-  const activeColor = productColors.find((c) => c.id === activeColorId) || productColors[0];
-  const activeColorStock = activeColor ? (activeColor.availableStock ?? activeColor.stock ?? 0) : 0;
-  const isAllColorsOutOfStock =
-    hasColors && productColors.every((c) => (c.availableStock ?? c.stock ?? 0) <= 0);
-
-  // Selected variant
-  const currentVariant = useMemo(() => {
-    if (!hasVariants) return undefined;
-    return availableVariants.find((v) => v.id === selectedVariantId) ||
-           productVariants.find((v) => v.id === selectedVariantId);
-  }, [hasVariants, availableVariants, productVariants, selectedVariantId]);
-
-  // Authoritative price calculation:
-  // 1. Variant price (strictly preserves 0!)
-  // 2. Color price override (strictly preserves 0!)
-  // 3. Base product price
-  const effectiveDisplayPrice = useMemo(() => {
-    if (currentVariant && currentVariant.price !== null && currentVariant.price !== undefined) {
-      const vp = Number(currentVariant.price);
-      if (!isNaN(vp) && vp >= 0) return Math.round(vp * 100) / 100;
-    }
-    if (hasColors && activeColor && activeColor.priceOverride !== null && activeColor.priceOverride !== undefined) {
-      const cp = Number(activeColor.priceOverride);
-      if (!isNaN(cp) && cp >= 0) return Math.round(cp * 100) / 100;
-    }
-    const bp = Number(product?.price || 0);
-    return Math.max(0, Math.round((isNaN(bp) ? 0 : bp) * 100) / 100);
-  }, [currentVariant, hasColors, activeColor, product?.price]);
-
-  // Stock calculation:
-  // For variant products, stock is variant stockQuantity
-  // For color products without variants, stock is sum of color stock
-  // For simple products, stock is product.stockQuantity
-  const maxStock = useMemo(() => {
-    if (hasVariants) {
-      return currentVariant ? Math.max(0, currentVariant.stockQuantity) : 0;
-    }
-    if (hasColors) {
-      return productColors.reduce((sum, c) => sum + (c.availableStock ?? c.stock ?? 0), 0);
-    }
-    return Math.max(0, product.stockQuantity || 0);
-  }, [hasVariants, currentVariant, hasColors, productColors, product.stockQuantity]);
-
-  // Overall out-of-stock determination
-  const isOutOfStock = useMemo(() => {
-    if (product.isActive === false) return true;
-    if (hasVariants) {
-      if (!currentVariant) return true;
-      return currentVariant.isActive === false || currentVariant.stockQuantity <= 0;
-    }
-    if (hasColors) {
-      return isAllColorsOutOfStock;
-    }
-    return (product.stockQuantity ?? 0) <= 0;
-  }, [product.isActive, hasVariants, currentVariant, hasColors, isAllColorsOutOfStock, product.stockQuantity]);
 
   // Multi-color Calculations (for pure color-only products)
   const multiColorTotalQuantity = colorRows.reduce((sum, r) => sum + r.quantity, 0);
@@ -470,7 +475,7 @@ export default function ProductDetailsClient({
   };
 
   // Add to Cart Action
-  const handleAddToCart = () => {
+  const handleAddToCart = async () => {
     if (isOutOfStock) return;
     if (hasVariants && !selectedVariantId) return;
 
@@ -492,10 +497,10 @@ export default function ProductDetailsClient({
         categorySlug: categorySlug,
       };
 
-      addItem(cartProduct, singleQuantity, currentVariant, activeColorObj);
+      await addItem(cartProduct, singleQuantity, currentVariant, activeColorObj);
     } else if (hasColors) {
       // Pure color-only product with multi-color rows
-      if (colorRows.length === 0) return;
+      if (colorRows.length === 0) throw new Error("Choose a color first.");
       const batchItems = colorRows.map((r) => {
         const col = productColors.find((c) => c.id === r.colorId)!;
         const colPrice =
@@ -506,6 +511,7 @@ export default function ProductDetailsClient({
           product: {
             ...product,
             price: colPrice,
+            stockQuantity: col.availableStock ?? col.stock,
             image: col?.primaryImage || mainImage,
             category: categoryName,
             categorySlug: categorySlug,
@@ -520,7 +526,7 @@ export default function ProductDetailsClient({
           },
         };
       });
-      addBatchItems(batchItems);
+      await addBatchItems(batchItems);
     } else {
       // Simple product
       const cartProduct = {
@@ -530,7 +536,7 @@ export default function ProductDetailsClient({
         category: categoryName,
         categorySlug: categorySlug,
       };
-      addItem(cartProduct, singleQuantity, undefined, undefined);
+      await addItem(cartProduct, singleQuantity, undefined, undefined);
     }
   };
 
@@ -591,10 +597,6 @@ export default function ProductDetailsClient({
     }
   };
 
-  const unusedColors = useMemo(() => {
-    const used = new Set(colorRows.map((r) => r.colorId));
-    return productColors.filter((c) => !used.has(c.id));
-  }, [productColors, colorRows]);
 
   return (
     <div
@@ -658,7 +660,7 @@ export default function ProductDetailsClient({
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
           {/* Left Column: Product Gallery */}
-          <div className="lg:col-span-6 w-full sticky top-24">
+          <div className="lg:col-span-6 w-full lg:sticky lg:top-24">
             <ProductGallery
               productName={product.name}
               categoryName={categoryName}

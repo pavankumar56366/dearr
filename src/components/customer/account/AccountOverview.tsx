@@ -79,7 +79,7 @@ function StatCard({
   return (
     <Link
       href={href}
-      className="group flex flex-col items-center sm:items-start gap-2 p-4 rounded-2xl border border-neutral-200 bg-surface hover:shadow-card transition-all"
+      className="interactive-card group flex flex-col items-center sm:items-start gap-2 p-4 rounded-2xl border border-neutral-200 bg-surface hover:shadow-card transition-all"
     >
       <div
         className={`w-9 h-9 rounded-lg flex items-center justify-center ${color}`}

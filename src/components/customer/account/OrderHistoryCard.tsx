@@ -28,7 +28,7 @@ export default function OrderHistoryCard({ order }: OrderHistoryCardProps) {
   return (
     <Link
       href={`/account/orders/${order.orderNumber}`}
-      className="group block rounded-2xl border border-neutral-200 bg-surface shadow-card hover:shadow-modal hover:border-neutral-300 transition-all duration-200 overflow-hidden"
+      className="interactive-card group block rounded-2xl border border-neutral-200 bg-surface shadow-card hover:shadow-modal hover:border-neutral-300 transition-all duration-200 overflow-hidden"
     >
       {/* Header Row */}
       <div className="flex items-center justify-between gap-4 px-4 sm:px-5 pt-4 sm:pt-5 pb-3">

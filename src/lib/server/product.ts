@@ -69,6 +69,7 @@ export interface Product {
   isFeatured: boolean;
   isActive: boolean;
   hasColors: boolean;
+  requiresOptions?: boolean;
   codEnabled: boolean;
   codFee?: number | null;
   dispatchLeadDays?: number;
@@ -552,6 +553,7 @@ export async function getRelatedProducts(
 
   const sql = `
     SELECT p.id, p.category_id, p.name, p.slug, p.price, p.compare_at_price, p.stock_quantity, p.is_featured, p.is_active,
+           (p.has_colors OR EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.is_active = 1)) AS requires_options,
            p.created_at, p.updated_at,
            c.name AS category_name, c.slug AS category_slug, c.description AS category_description,
            (
@@ -598,7 +600,7 @@ export async function getRelatedProducts(
         ]
       : [];
 
-    return toProduct(row, category, images, []);
+    return { ...toProduct(row, category, images, []), requiresOptions: Boolean(row.requires_options) };
   });
 }
 

@@ -50,7 +50,7 @@ export function SearchInput({
       onSubmit={handleSubmit}
       className="w-full relative"
     >
-      <div className="w-full border-2 border-neutral-900 bg-surface rounded-none md:rounded-sm flex items-center justify-between px-4 py-3 md:py-3.5 transition-all shadow-xs focus-within:ring-2 focus-within:ring-neutral-900/10">
+      <div className="w-full border border-neutral-300 bg-surface rounded-full flex items-center justify-between px-4 py-3 md:py-3.5 transition-all shadow-xs focus-within:ring-2 focus-within:ring-neutral-900/10">
         <div className="flex items-center gap-3 flex-1 mr-2">
           <SearchIcon size={20} className="text-neutral-500 shrink-0" />
           <input
