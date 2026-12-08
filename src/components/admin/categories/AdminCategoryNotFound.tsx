@@ -28,7 +28,7 @@ export function AdminCategoryNotFound({ slug }: AdminCategoryNotFoundProps) {
         </h1>
         <p className="text-sm text-neutral-600 max-w-md mx-auto leading-relaxed">
           The category you&apos;re trying to edit does not exist in the current
-          admin preview catalog.
+          database catalog.
         </p>
         {slug && (
           <p className="text-xs font-mono text-neutral-400 bg-neutral-100 rounded-lg py-1 px-2.5 inline-block">

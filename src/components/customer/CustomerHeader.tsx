@@ -10,7 +10,6 @@ import { SearchIcon, CartIcon, HeartIcon } from "./Icons";
 import {
   NavbarData,
   DEFAULT_NAVBAR_DATA,
-  DEFAULT_CATEGORIES,
   CategoryItem,
 } from "./types";
 import { useCart } from "@/context/CartContext";
@@ -27,7 +26,7 @@ export function CustomerHeader({
   categories: propCategories,
 }: CustomerHeaderProps) {
   const [categories, setCategories] = useState<CategoryItem[]>(
-    propCategories && propCategories.length > 0 ? propCategories : DEFAULT_CATEGORIES
+    propCategories ?? [{ id: "all", name: "All 3D Prints", slug: "all" }]
   );
 
   useEffect(() => {
@@ -37,7 +36,7 @@ export function CustomerHeader({
         const res = await fetch("/api/categories");
         if (res.ok) {
           const data = await res.json();
-          if (isMounted && data.ok && Array.isArray(data.categories) && data.categories.length > 0) {
+          if (isMounted && data.ok && Array.isArray(data.categories)) {
             setCategories([
               { id: "all", name: "All 3D Prints", slug: "all" },
               ...data.categories.map((c: any) => ({
@@ -50,7 +49,7 @@ export function CustomerHeader({
           }
         }
       } catch {
-        // Fallback to defaults
+        // Keep the last successfully loaded categories
       }
     }
     loadCategories();

@@ -1,24 +1,49 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { AdminCategory, getAdminCategoryBySlug } from "@/lib/admin-categories";
+import type { AdminCategory } from "@/lib/admin-categories";
 import { AdminCategoryForm } from "./AdminCategoryForm";
 import { AdminCategoryNotFound } from "./AdminCategoryNotFound";
 
 interface AdminEditCategoryClientProps {
   slug: string;
-  initialCategory?: AdminCategory | null;
 }
 
-export function AdminEditCategoryClient({ slug, initialCategory }: AdminEditCategoryClientProps) {
-  const [category, setCategory] = useState<AdminCategory | null>(initialCategory ?? null);
-  const [loading, setLoading] = useState(!initialCategory);
+export function AdminEditCategoryClient({ slug }: AdminEditCategoryClientProps) {
+  const [category, setCategory] = useState<AdminCategory | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const found = getAdminCategoryBySlug(slug);
-    setCategory(found);
-    setLoading(false);
-  }, [slug]);
+    const controller = new AbortController();
+    async function loadCategory() {
+      setLoading(true);
+      setError("");
+      try {
+        const response = await fetch("/api/admin/categories", { cache: "no-store", signal: controller.signal });
+        const data = await response.json();
+        if (!response.ok || !data.ok || !Array.isArray(data.categories)) {
+          throw new Error(data.error || "Unable to load category.");
+        }
+        const found = data.categories.find((item: AdminCategory) => item.slug === slug);
+        if (!controller.signal.aborted) setCategory(found ? { ...found, description: found.description ?? "" } : null);
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Unable to load category.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    loadCategory();
+    return () => controller.abort();
+  }, [slug, attempt]);
+
+  if (error) {
+    return <div role="alert" className="space-y-3 p-6">
+      <p>{error}</p>
+      <button type="button" className="btn-base btn-primary" onClick={() => setAttempt(n => n + 1)}>Retry</button>
+    </div>;
+  }
 
   if (loading) {
     return (
