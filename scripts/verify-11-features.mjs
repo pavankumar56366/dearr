@@ -287,6 +287,18 @@ runTest("findTrendingProducts queries paid/confirmed sales and deterministic fal
   assert(productCode.includes("ORDER BY total_sold DESC, p.is_featured DESC, p.created_at DESC"), "Must sort by total_sold DESC with deterministic fallback");
 });
 
+runTest("Catalog reads never reseed or reactivate administrator-managed products", () => {
+  const productCode = fs.readFileSync(path.join(ROOT, "src/lib/server/product.ts"), "utf8");
+  const readPath = productCode.slice(productCode.indexOf("export async function listProducts("));
+  const importPath = productCode.slice(productCode.indexOf("export async function ensureCatalogSeeded("), productCode.indexOf("export async function listProducts("));
+  assert(!readPath.includes("ensureCatalogSeeded("), "Listing must never trigger a catalog write");
+  assert(importPath.includes("SELECT COUNT(*) AS total FROM products"), "Inactive products must count as existing catalog records");
+  assert(!/UPDATE\s+(products|categories|product_images)\b/i.test(importPath), "Explicit import must preserve all existing records");
+  const syncRoute = fs.readFileSync(path.join(ROOT, "src/app/api/catalog/sync/route.ts"), "utf8");
+  assert(!syncRoute.includes("export async function GET"), "GET must never initiate import");
+  assert(syncRoute.includes("export async function POST") && syncRoute.includes("await requireAdmin()") && syncRoute.includes("assertSafeOrigin(request)"), "Import must require administrator authorization and origin validation");
+});
+
 runTest("/api/products endpoint supports trending parameter", () => {
   const productsApi = fs.readFileSync(path.join(ROOT, "src/app/api/products/route.ts"), "utf8");
   assert(productsApi.includes("trendingParam"), "Must check trendingParam");
