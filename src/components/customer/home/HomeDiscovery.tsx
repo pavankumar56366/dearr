@@ -112,6 +112,8 @@ export function HomeSearch({
     <form
       action="/shop"
       role="search"
+      toolname="search_dearr_catalog"
+      tooldescription="Search Dearr 3D printed products by keyword or product name."
       className="rounded-3xl border border-neutral-200 bg-white px-3"
     >
       <div className="flex h-11 items-center gap-2">

@@ -19,6 +19,9 @@ export const metadata: Metadata = {
   title: "Shop — Dearr | 3D Printed Products",
   description:
     "Browse our catalog of precision 3D printed products. Spiritual idols, articulated toys, custom keychains, desk organizers, lithophane lamps and more.",
+  alternates: {
+    canonical: "/shop",
+  },
 };
 
 interface ShopPageProps {

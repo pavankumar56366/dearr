@@ -4,6 +4,7 @@ import React from "react";
 import { usePathname } from "next/navigation";
 import { AnnouncementStrip } from "./home/AnnouncementStrip";
 import { CustomerHeader } from "./CustomerHeader";
+import WebMcpTools from "./WebMcpTools";
 
 interface StorefrontShellProps {
   children: React.ReactNode;
@@ -49,6 +50,7 @@ export function StorefrontShell({ children }: StorefrontShellProps) {
 
   return (
     <>
+      <WebMcpTools />
       {pathname === "/" && <AnnouncementStrip />}
       <CustomerHeader />
       <div className="flex-1 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-0">{children}</div>
