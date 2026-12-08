@@ -1,7 +1,9 @@
+import type { Metadata } from "next";
 import { CategoryRail } from "@/components/customer/home/AutoRail";
 import Image from "next/image";
 import Link from "next/link";
 import { Footer, ProductCard } from "@/components/customer/home";
+import HomeStructuredData from "@/components/customer/home/HomeStructuredData";
 import {
   CollectionHero,
   CollectionOffer,
@@ -19,6 +21,15 @@ import {
 } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Dearr — 3D Printed Products | Love Collects. We Deliver.",
+  description:
+    "Precision 3D printed products — spiritual idols, articulated toys, custom keychains, desk organizers, lithophane lamps and more. Delivered across India.",
+  alternates: {
+    canonical: "/",
+  },
+};
 
 const categoryPhotos: Record<string, string> = {
   devotional: "ganesh-idol-white-classic.jpg",
@@ -179,6 +190,7 @@ export default async function HomePage() {
           </div>
         </section>
       )}
+      <HomeStructuredData />
       <Footer />
     </main>
   );

@@ -6,6 +6,9 @@ export const metadata: Metadata = {
   title: "How It Works — Precision 3D Printing | Dearr",
   description:
     "Discover how Dearr crafts premium 3D-printed spiritual idols, articulated toys, and custom gifts using sustainable PLA+ and precision engineering in India.",
+  alternates: {
+    canonical: "/how-it-works",
+  },
 };
 
 export default function HowItWorksPage() {

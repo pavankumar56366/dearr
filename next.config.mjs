@@ -66,11 +66,25 @@ const nextConfig = {
     workerThreads: false,
   },
   async headers() {
+    const markdownVaryHeader = [
+      {
+        key: "Vary",
+        value:
+          "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Accept",
+      },
+    ];
+
     return [
       {
         source: "/:path*",
         headers: securityHeaders,
       },
+      ...["/", "/shop", "/product/:path*", "/about", "/how-it-works", "/contact", "/privacy", "/terms"].map(
+        (source) => ({
+          source,
+          headers: markdownVaryHeader,
+        })
+      ),
     ];
   },
 };

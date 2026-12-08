@@ -8,7 +8,16 @@ import Image from "next/image";
  * Shows brand identity, navigation links, and legal info.
  * Mobile-friendly vertical stack, desktop horizontal grid.
  */
-export default function Footer() {
+interface FooterProps {
+  supportEmail?: string;
+  supportPhone?: string;
+}
+
+export default function Footer({
+  supportEmail = "support@dearr.in",
+  supportPhone = "+91 98201 54321",
+}: FooterProps = {}) {
+  const cleanPhoneHref = supportPhone.replace(/[^+\d]/g, "");
   return (
     <footer
       id="site-footer"
@@ -39,9 +48,32 @@ export default function Footer() {
               priority={false}
             />
           </Link>
-          <Link href="/contact" className="text-sm text-neutral-300 hover:text-white transition-colors">
-            Contact Us
-          </Link>
+          <nav aria-label="Footer Navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <Link href="/shop" className="text-sm text-neutral-300 hover:text-white transition-colors">
+              Shop
+            </Link>
+            <Link href="/about" className="text-sm text-neutral-300 hover:text-white transition-colors">
+              About Us
+            </Link>
+            <Link href="/how-it-works" className="text-sm text-neutral-300 hover:text-white transition-colors">
+              How It Works
+            </Link>
+            <Link href="/contact" className="text-sm text-neutral-300 hover:text-white transition-colors">
+              Contact Us
+            </Link>
+            <a
+              href={`mailto:${supportEmail}`}
+              className="text-sm text-neutral-300 hover:text-white transition-colors"
+            >
+              {supportEmail}
+            </a>
+            <a
+              href={`tel:${cleanPhoneHref}`}
+              className="text-sm text-neutral-300 hover:text-white transition-colors"
+            >
+              {supportPhone}
+            </a>
+          </nav>
           <a
             href="https://www.instagram.com/dearr.in_?utm_source=ig_web_button_share_sheet&stkn=ZDNlZDc0MzIxNw=="
             target="_blank"

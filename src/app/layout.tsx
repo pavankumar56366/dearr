@@ -13,8 +13,10 @@ const inter = Inter({
   display: "swap",
 });
 
+import { getSiteUrl } from "@/lib/site";
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
+  metadataBase: new URL(getSiteUrl()),
   title: "Dearr — 3D Printed Products | Love Collects. We Deliver.",
   description: "Precision 3D printed products — spiritual idols, articulated toys, custom keychains, desk organizers, lithophane lamps and more. Delivered across India.",
   icons: {

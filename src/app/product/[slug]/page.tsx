@@ -49,6 +49,9 @@ export async function generateMetadata({
     return {
       title: `${product.name} — Dearr | 3D Printed Products`,
       description: product.description,
+      alternates: {
+        canonical: `/product/${encodeURIComponent(product.slug)}`,
+      },
       openGraph: {
         title: `${product.name} | Dearr 3D Printing`,
         description: product.description,
