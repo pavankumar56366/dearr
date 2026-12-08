@@ -1,13 +1,57 @@
 import { headers } from "next/headers";
-import { getAgentCatalogSnapshot } from "@/lib/server/agent-catalog";
+import { SAMPLE_PRODUCTS } from "@/data/sample-products";
+import { getSafeStoreSettings } from "@/lib/server/agent-catalog";
+import { getProductPrimaryImage } from "@/lib/product-image";
+import type { Product } from "@/lib/server";
 import { resolveRequestOrigin } from "@/lib/site";
 
-export default async function HomeStructuredData() {
+interface HomeStructuredDataProps {
+  products?: Product[];
+}
+
+export default async function HomeStructuredData({
+  products: initialProducts = [],
+}: HomeStructuredDataProps = {}) {
   const reqHeaders = await headers();
   const origin = resolveRequestOrigin(reqHeaders);
-  const { settings, products } = await getAgentCatalogSnapshot(12);
+  const settings = await getSafeStoreSettings();
 
-  const featuredProducts = products.slice(0, 8);
+  const seenSlugs = new Set<string>();
+  const uniqueLive = initialProducts.filter((p) => {
+    if (!p?.slug || seenSlugs.has(p.slug)) return false;
+    seenSlugs.add(p.slug);
+    return true;
+  });
+
+  const featuredProducts =
+    uniqueLive.length > 0
+      ? uniqueLive.slice(0, 8).map((p) => {
+          const totalStock =
+            Array.isArray(p.variants) && p.variants.length > 0
+              ? p.variants.reduce((sum, v) => sum + (v.isActive ? v.stockQuantity : 0), 0)
+              : p.stockQuantity;
+          const img = getProductPrimaryImage(p, "");
+          return {
+            name: p.name,
+            slug: p.slug,
+            description: p.description || "",
+            price: Number(p.price) || 0,
+            categoryName: p.category?.name || "3D Printed Products",
+            inStock: totalStock > 0,
+            imageUrl: img || null,
+          };
+        })
+      : SAMPLE_PRODUCTS.filter((p) => p.isActive)
+          .slice(0, 8)
+          .map((p) => ({
+            name: p.name,
+            slug: p.slug,
+            description: p.description,
+            price: p.price,
+            categoryName: p.category,
+            inStock: p.stockQuantity > 0,
+            imageUrl: p.image || null,
+          }));
   const organizationId = `${origin}/#organization`;
   const localBusinessId = `${origin}/#localbusiness`;
   const websiteId = `${origin}/#website`;

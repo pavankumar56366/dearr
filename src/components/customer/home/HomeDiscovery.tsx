@@ -111,6 +111,7 @@ export function HomeSearch({
   return (
     <form
       action="/shop"
+      method="GET"
       role="search"
       toolname="search_dearr_catalog"
       tooldescription="Search Dearr 3D printed products by keyword or product name."
@@ -124,6 +125,8 @@ export function HomeSearch({
           aria-label="Search the catalog"
           name="q"
           type="search"
+          toolparamtitle="query"
+          toolparamdescription="Keyword or product name to search in the Dearr catalog."
           value={query}
           onChange={event => setQuery(event.target.value)}
           className="min-w-0 flex-1 text-sm"
