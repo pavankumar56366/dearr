@@ -604,47 +604,34 @@ export async function getRelatedProducts(
   });
 }
 
-let isCatalogSeededChecked = false;
-
 /**
- * Ensures the full 86-product catalog from SAMPLE_PRODUCTS is populated in the database.
- * If the database has fewer than 10 active products (e.g. freshly provisioned or unseeded),
- * it automatically synchronizes all categories and products so the storefront displays them.
+ * Explicit catalog initialization. Existing records are owned by the administrator
+ * and must never be overwritten, even when a forced import is requested.
  */
 export async function ensureCatalogSeeded(force = false): Promise<{ count: number; seeded: boolean }> {
-  if (isCatalogSeededChecked && !force) {
-    return { count: 0, seeded: false };
-  }
+  const { SAMPLE_CATEGORIES, SAMPLE_PRODUCTS } = await import("@/data/sample-products");
 
-  try {
-    const countRows = await query<any[]>("SELECT COUNT(*) AS total FROM products WHERE is_active = 1");
+  return withTransaction(async (conn) => {
+    const [countRows] = await conn.execute<any[]>("SELECT COUNT(*) AS total FROM products");
     const count = Number(countRows[0]?.total ?? 0);
-    if (count >= 10 && !force) {
-      isCatalogSeededChecked = true;
+    if (count > 0 && !force) {
       return { count, seeded: false };
     }
-
-    console.log(`[CatalogSync] Active product count is ${count}. Populating catalog from SAMPLE_PRODUCTS...`);
-    const { SAMPLE_CATEGORIES, SAMPLE_PRODUCTS } = await import("@/data/sample-products");
 
     // 1. Seed Categories
     const categoryIdMap = new Map<string, string>();
     for (const cat of SAMPLE_CATEGORIES) {
       const rawSlug = (cat as any).rawSlug || cat.slug;
-      const existing = await query<any[]>(
+      const [existing] = await conn.execute<any[]>(
         "SELECT id FROM categories WHERE slug = ? OR slug = ? LIMIT 1",
         [cat.slug, rawSlug]
       );
       let catId: string;
       if (existing && existing.length > 0) {
         catId = existing[0].id;
-        await query(
-          "UPDATE categories SET name = ?, description = ?, is_active = 1 WHERE id = ?",
-          [cat.name, cat.description, catId]
-        );
       } else {
         catId = crypto.randomUUID();
-        await query(
+        await conn.execute(
           "INSERT INTO categories (id, name, slug, description, is_active) VALUES (?, ?, ?, ?, 1)",
           [catId, cat.name, cat.slug, cat.description]
         );
@@ -654,9 +641,9 @@ export async function ensureCatalogSeeded(force = false): Promise<{ count: numbe
     }
 
     // 2. Seed Products
-    let insertedOrUpdated = 0;
+    let inserted = 0;
     for (const prod of SAMPLE_PRODUCTS) {
-      const existing = await query<any[]>(
+      const [existing] = await conn.execute<any[]>(
         "SELECT id FROM products WHERE slug = ? LIMIT 1",
         [prod.slug]
       );
@@ -664,46 +651,10 @@ export async function ensureCatalogSeeded(force = false): Promise<{ count: numbe
       const catId = categoryIdMap.get(prod.categorySlug) || categoryIdMap.get((prod as any).rawCategorySlug) || null;
 
       if (existing && existing.length > 0) {
-        prodId = existing[0].id;
-        await query(
-          `UPDATE products SET
-            category_id = ?, name = ?, description = ?, price = ?,
-            compare_at_price = ?, stock_quantity = ?, is_featured = ?, is_active = 1
-          WHERE id = ?`,
-          [
-            catId,
-            prod.name,
-            prod.description,
-            prod.price,
-            prod.compareAtPrice,
-            prod.stockQuantity,
-            prod.isFeatured ? 1 : 0,
-            prodId,
-          ]
-        );
-        insertedOrUpdated++;
-
-        if (prod.image) {
-          const existingImg = await query<any[]>(
-            "SELECT id FROM product_images WHERE product_id = ? LIMIT 1",
-            [prodId]
-          );
-          if (existingImg && existingImg.length > 0) {
-            await query(
-              "UPDATE product_images SET storage_path = ?, alt_text = ? WHERE id = ?",
-              [prod.image, prod.name, existingImg[0].id]
-            );
-          } else {
-            const imgId = crypto.randomUUID();
-            await query(
-              "INSERT INTO product_images (id, product_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, 0)",
-              [imgId, prodId, prod.image, prod.name]
-            );
-          }
-        }
+        continue;
       } else {
         prodId = crypto.randomUUID();
-        await query(
+        await conn.execute(
           `INSERT INTO products (
             id, category_id, name, slug, description, price, compare_at_price,
             stock_quantity, is_featured, is_active
@@ -721,11 +672,11 @@ export async function ensureCatalogSeeded(force = false): Promise<{ count: numbe
             prod.isActive ? 1 : 0,
           ]
         );
-        insertedOrUpdated++;
+        inserted++;
 
         if (prod.image) {
           const imgId = crypto.randomUUID();
-          await query(
+          await conn.execute(
             "INSERT INTO product_images (id, product_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, 0)",
             [imgId, prodId, prod.image, prod.name]
           );
@@ -734,7 +685,7 @@ export async function ensureCatalogSeeded(force = false): Promise<{ count: numbe
         if (prod.variants && prod.variants.length > 0) {
           for (const variant of prod.variants) {
             const varId = crypto.randomUUID();
-            await query(
+            await conn.execute(
               "INSERT INTO product_variants (id, product_id, name, sku, price, stock_quantity, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)",
               [
                 varId,
@@ -751,13 +702,8 @@ export async function ensureCatalogSeeded(force = false): Promise<{ count: numbe
       }
     }
 
-    isCatalogSeededChecked = true;
-    console.log(`[CatalogSync] Successfully synchronized ${insertedOrUpdated} products into catalog!`);
-    return { count: insertedOrUpdated, seeded: true };
-  } catch (err: any) {
-    console.warn("[CatalogSync] Auto-seed check error:", err.message);
-    return { count: 0, seeded: false };
-  }
+    return { count: inserted, seeded: inserted > 0 };
+  });
 }
 
 /**
@@ -772,7 +718,6 @@ export async function listProducts(filters: ProductListFilters = {}): Promise<{
     totalPages: number;
   };
 }> {
-  await ensureCatalogSeeded();
   const page = Math.max(1, filters.page || 1);
   const pageSize = Math.min(100, Math.max(1, filters.pageSize || 24));
   const offset = (page - 1) * pageSize;
