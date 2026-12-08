@@ -30,39 +30,44 @@ async function callServerMcpTool(name: string, args: Record<string, unknown>) {
 
 export default function WebMcpTools() {
   useEffect(() => {
-    const modelContext = typeof navigator !== "undefined" ? navigator.modelContext : undefined;
-    if (!modelContext || typeof modelContext.registerTool !== "function") {
+    if (typeof window === "undefined") return;
+
+    if (typeof window.__dearrSyncWebMcp === "function") {
+      window.__dearrSyncWebMcp();
       return;
     }
 
-    const registeredNames: string[] = [];
+    const state = (window.__dearrWebMcpState = window.__dearrWebMcpState || {
+      navDone: false,
+      docDone: false,
+    });
 
-    for (const tool of DEARR_MCP_TOOLS) {
-      try {
-        modelContext.registerTool({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-          annotations: tool.annotations,
-          execute: async (args: Record<string, unknown>) => callServerMcpTool(tool.name, args),
-        });
-        registeredNames.push(tool.name);
-      } catch {
-        // Ignore duplicate tool registration across Fast Refresh / navigations
-      }
-    }
-
-    return () => {
-      if (typeof modelContext.unregisterTool === "function") {
-        for (const name of registeredNames) {
-          try {
-            modelContext.unregisterTool(name);
-          } catch {
-            // Ignore cleanup errors
-          }
+    const registerInto = (ctx: { registerTool?: (...args: any[]) => void } | undefined) => {
+      if (!ctx || typeof ctx.registerTool !== "function") return false;
+      let registered = false;
+      for (const tool of DEARR_MCP_TOOLS) {
+        try {
+          ctx.registerTool({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+            annotations: tool.annotations,
+            execute: async (args: Record<string, unknown>) => callServerMcpTool(tool.name, args),
+          });
+          registered = true;
+        } catch {
+          // Ignore duplicate tool registration across navigations
         }
       }
+      return registered;
     };
+
+    if (!state.navDone && typeof navigator !== "undefined" && navigator.modelContext) {
+      if (registerInto(navigator.modelContext)) state.navDone = true;
+    }
+    if (!state.docDone && typeof document !== "undefined" && document.modelContext) {
+      if (registerInto(document.modelContext)) state.docDone = true;
+    }
   }, []);
 
   return null;

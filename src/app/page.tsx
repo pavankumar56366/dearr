@@ -190,7 +190,7 @@ export default async function HomePage() {
           </div>
         </section>
       )}
-      <HomeStructuredData />
+      <HomeStructuredData products={products} />
       <Footer />
     </main>
   );

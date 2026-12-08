@@ -106,3 +106,61 @@ export const DEARR_MCP_TOOLS: McpToolDefinition[] = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   },
 ];
+
+export function getWebMcpBootstrapScript(): string {
+  const serializedTools = JSON.stringify(DEARR_MCP_TOOLS).replace(/</g, "\\u003c");
+  return `(function(){
+  var tools=${serializedTools};
+  function callMcp(name,args){
+    return fetch("/api/mcp",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({jsonrpc:"2.0",id:Date.now(),method:"tools/call",params:{name:name,arguments:args||{}}})
+    }).then(function(res){
+      if(!res.ok)throw new Error("Dearr MCP endpoint returned HTTP "+res.status);
+      return res.json();
+    }).then(function(payload){
+      if(payload&&payload.error)throw new Error(payload.error.message||"Tool execution failed");
+      return payload?payload.result:null;
+    });
+  }
+  function registerInto(ctx){
+    if(!ctx||typeof ctx.registerTool!=="function")return false;
+    var ok=false;
+    for(var i=0;i<tools.length;i++){
+      (function(t){
+        try{
+          ctx.registerTool({
+            name:t.name,
+            description:t.description,
+            inputSchema:t.inputSchema,
+            annotations:t.annotations,
+            execute:function(args){return callMcp(t.name,args);}
+          });
+          ok=true;
+        }catch(e){}
+      })(tools[i]);
+    }
+    return ok;
+  }
+  function sync(){
+    try{
+      var s=window.__dearrWebMcpState||(window.__dearrWebMcpState={navDone:false,docDone:false});
+      if(!s.navDone&&typeof navigator!=="undefined"&&navigator.modelContext){
+        if(registerInto(navigator.modelContext))s.navDone=true;
+      }
+      if(!s.docDone&&typeof document!=="undefined"&&document.modelContext){
+        if(registerInto(document.modelContext))s.docDone=true;
+      }
+    }catch(e){}
+  }
+  if(typeof window!=="undefined"){
+    window.__dearrSyncWebMcp=sync;
+    sync();
+    if(typeof document!=="undefined"&&document.readyState==="loading"){
+      document.addEventListener("DOMContentLoaded",sync,{once:true});
+    }
+    window.addEventListener("load",sync,{once:true});
+  }
+})();`;
+}

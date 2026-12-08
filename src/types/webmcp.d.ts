@@ -26,6 +26,18 @@ declare global {
   interface Navigator {
     modelContext?: WebMcpModelContext;
   }
+
+  interface Document {
+    modelContext?: WebMcpModelContext;
+  }
+
+  interface Window {
+    __dearrSyncWebMcp?: () => void;
+    __dearrWebMcpState?: {
+      navDone: boolean;
+      docDone: boolean;
+    };
+  }
 }
 
 declare module "react" {

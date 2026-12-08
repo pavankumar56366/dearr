@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
+import Script from "next/script";
 import { StorefrontShell } from "@/components/customer";
 import { AuthProvider } from "@/context/AuthContext";
 import { CartProvider } from "@/context/CartContext";
 import { WishlistProvider } from "@/context/WishlistContext";
+import { getWebMcpBootstrapScript } from "@/lib/mcp-tools";
 import "./globals.css";
 
 const inter = Inter({
@@ -47,6 +49,11 @@ export default function RootLayout({
             </WishlistProvider>
           </CartProvider>
         </AuthProvider>
+        <Script
+          id="dearr-webmcp-bootstrap"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: getWebMcpBootstrapScript() }}
+        />
       </body>
     </html>
   );
