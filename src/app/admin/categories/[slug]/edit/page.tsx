@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { BASE_CATEGORIES } from "@/lib/admin-categories";
 import { AdminEditCategoryClient } from "@/components/admin/categories/AdminEditCategoryClient";
 
 interface EditCategoryPageProps {
@@ -8,16 +7,7 @@ interface EditCategoryPageProps {
   }>;
 }
 
-export const dynamicParams = true;
-
-/**
- * Pre-generate static routes for the base 6 categories.
- */
-export async function generateStaticParams() {
-  return BASE_CATEGORIES.map((category) => ({
-    slug: category.slug,
-  }));
-}
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Edit Category — Dearr Founder Operations",
@@ -36,7 +26,5 @@ export default async function EditCategoryPage({
   params,
 }: EditCategoryPageProps) {
   const { slug } = await params;
-  const initialCategory = BASE_CATEGORIES.find((c) => c.slug === slug) ?? null;
-
-  return <AdminEditCategoryClient slug={slug} initialCategory={initialCategory} />;
+  return <AdminEditCategoryClient key={slug} slug={slug} />;
 }

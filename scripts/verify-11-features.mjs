@@ -299,6 +299,16 @@ runTest("Catalog reads never reseed or reactivate administrator-managed products
   assert(syncRoute.includes("export async function POST") && syncRoute.includes("await requireAdmin()") && syncRoute.includes("assertSafeOrigin(request)"), "Import must require administrator authorization and origin validation");
 });
 
+runTest("Admin category editing and menus use live catalog records", () => {
+  const list = fs.readFileSync(path.join(ROOT, "src/components/admin/categories/AdminCategoriesList.tsx"), "utf8");
+  const edit = fs.readFileSync(path.join(ROOT, "src/components/admin/categories/AdminEditCategoryClient.tsx"), "utf8");
+  const form = fs.readFileSync(path.join(ROOT, "src/components/admin/categories/AdminCategoryForm.tsx"), "utf8");
+  assert(!/BASE_CATEGORIES|getAllAdminCategories/.test(list), "Category list must not fall back to demo identifiers");
+  assert(edit.includes('fetch("/api/admin/categories"') && !edit.includes("getAdminCategoryBySlug"), "Edit must load the live database catalog");
+  assert(!form.includes("getAllAdminCategories"), "Validation must not use demo data");
+  assert(list.includes('closest("[data-category-menu]")') && (list.match(/<div data-category-menu/g) || []).length === 2, "Both desktop and mobile menus must accept inside clicks");
+});
+
 runTest("/api/products endpoint supports trending parameter", () => {
   const productsApi = fs.readFileSync(path.join(ROOT, "src/app/api/products/route.ts"), "utf8");
   assert(productsApi.includes("trendingParam"), "Must check trendingParam");

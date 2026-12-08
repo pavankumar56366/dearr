@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AdminCategory,
-  getAllAdminCategories,
 } from "@/lib/admin-categories";
 import {
   ArrowLeftIcon,
@@ -54,6 +53,7 @@ export function AdminCategoryForm({
   const [errors, setErrors] = useState<FormErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [savedCategory, setSavedCategory] = useState<AdminCategory | null>(null);
 
   // Unsaved changes confirmation modal
@@ -137,25 +137,6 @@ export function AdminCategoryForm({
       newErrors.slug = "Slug must contain only lowercase letters, numbers, and single hyphens.";
     }
 
-    // Duplicate slug check across catalog
-    const allCategories = getAllAdminCategories();
-    const isDuplicateSlug = allCategories.some(
-      (c) => c.slug === trimmedSlug && c.id !== initialCategory?.id
-    );
-    if (isDuplicateSlug) {
-      newErrors.slug = "This URL slug is already in use by another category.";
-    }
-
-    // Duplicate name check
-    const isDuplicateName = allCategories.some(
-      (c) =>
-        c.name.toLowerCase().trim() === trimmedName.toLowerCase() &&
-        c.id !== initialCategory?.id
-    );
-    if (isDuplicateName) {
-      newErrors.name = "A category with this name already exists.";
-    }
-
     // 3. Description validation
     if (description.length > 300) {
       newErrors.description = "Description cannot exceed 300 characters.";
@@ -175,6 +156,8 @@ export function AdminCategoryForm({
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
+    if (isSubmitting) return;
+    setSaveError("");
     if (!validate()) {
       return;
     }
@@ -182,6 +165,21 @@ export function AdminCategoryForm({
     setIsSubmitting(true);
 
     try {
+      // Validate names against the saved catalog, including inactive categories.
+      if (!isEdit || name.trim() !== initialCategory?.name) {
+        const response = await fetch("/api/admin/categories", { cache: "no-store" });
+        const catalog = await response.json();
+        if (!response.ok || !catalog.ok || !Array.isArray(catalog.categories)) {
+          throw new Error(catalog.error || "Could not validate category name.");
+        }
+        if (catalog.categories.some((category: AdminCategory) =>
+          category.id !== initialCategory?.id && category.name.trim().toLowerCase() === name.trim().toLowerCase()
+        )) {
+          setErrors(prev => ({ ...prev, name: "A category with this name already exists." }));
+          setIsSubmitting(false);
+          return;
+        }
+      }
       const payload = {
         name: name.trim(),
         slug: slug.trim(),
@@ -190,7 +188,7 @@ export function AdminCategoryForm({
       };
 
       const endpoint = isEdit && initialCategory
-        ? `/api/admin/categories/${initialCategory.id}`
+        ? `/api/admin/categories/${encodeURIComponent(initialCategory.id)}`
         : `/api/admin/categories`;
       const method = isEdit && initialCategory ? "PATCH" : "POST";
 
@@ -201,12 +199,9 @@ export function AdminCategoryForm({
       });
 
       const data = await res.json();
-      if (!res.ok || !data.ok) {
+      if (!res.ok || !data.ok || !data.category) {
         setIsSubmitting(false);
-        setErrors((prev) => ({
-          ...prev,
-          slug: data.error || "Failed to save category. Please check details.",
-        }));
+        setSaveError(data.error || "Failed to save category. Please check details.");
         return;
       }
 
@@ -214,10 +209,7 @@ export function AdminCategoryForm({
       setSavedCategory(data.category);
     } catch (err: any) {
       setIsSubmitting(false);
-      setErrors((prev) => ({
-        ...prev,
-        slug: err?.message || "Network error while saving category.",
-      }));
+      setSaveError(err?.message || "Network error while saving category.");
     }
   };
 
@@ -233,6 +225,7 @@ export function AdminCategoryForm({
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-20">
+      {saveError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-error">{saveError}</p>}
       {/* Top Breadcrumb & Back Link */}
       <div className="flex items-center justify-between">
         <button
@@ -548,7 +541,7 @@ export function AdminCategoryForm({
                 {isEdit ? "Category Updated" : "Category Created"}
               </h3>
               <p className="text-xs text-neutral-500 mt-1">
-                &ldquo;{savedCategory.name}&rdquo; has been saved to MySQL and is live in your catalog.
+                &ldquo;{savedCategory.name}&rdquo; has been saved to MySQL.
               </p>
             </div>
 

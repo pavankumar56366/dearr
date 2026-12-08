@@ -5,8 +5,6 @@ import Link from "next/link";
 import {
   AdminCategory,
   CategoryMetrics,
-  BASE_CATEGORIES,
-  getAllAdminCategories,
 } from "@/lib/admin-categories";
 import {
   LayersIcon,
@@ -22,7 +20,7 @@ import {
 import { AdminCategoriesSkeleton } from "./AdminCategoriesSkeleton";
 
 export function AdminCategoriesList() {
-  const [categories, setCategories] = useState<AdminCategory[]>(BASE_CATEGORIES);
+  const [categories, setCategories] = useState<AdminCategory[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
@@ -32,7 +30,11 @@ export function AdminCategoriesList() {
   // Deactivation confirmation modal state
   const [categoryToDeactivate, setCategoryToDeactivate] = useState<AdminCategory | null>(null);
 
-  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const updatingRef = useRef(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -43,28 +45,28 @@ export function AdminCategoriesList() {
 
   // Sync categories on mount and listen to outside clicks
   useEffect(() => {
+    const controller = new AbortController();
     async function loadCategories() {
+      setLoading(true);
+      setLoadError("");
       try {
-        const res = await fetch("/api/admin/categories");
-        if (res.ok) {
-          const data = await res.json();
-          if (data.ok && Array.isArray(data.categories)) {
-            setCategories(data.categories);
-            return;
-          }
-        }
+        const res = await fetch("/api/admin/categories", { cache: "no-store", signal: controller.signal });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !Array.isArray(data.categories)) throw new Error(data.error || "Unable to load categories.");
+        if (!controller.signal.aborted) setCategories(data.categories.map((cat: AdminCategory) => ({ ...cat, description: cat.description ?? "" })));
       } catch (err) {
-        console.warn("Could not fetch /api/admin/categories:", err);
+        if (!controller.signal.aborted) setLoadError(err instanceof Error ? err.message : "Unable to load categories.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-      setCategories(getAllAdminCategories());
     }
-
     loadCategories();
-  }, []);
+    return () => controller.abort();
+  }, [loadAttempt]);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      if (e.target instanceof Element && !e.target.closest("[data-category-menu]")) {
         setOpenDropdownId(null);
       }
     };
@@ -103,7 +105,7 @@ export function AdminCategoriesList() {
         const q = searchQuery.toLowerCase().trim();
         const matchesName = cat.name.toLowerCase().includes(q);
         const matchesSlug = cat.slug.toLowerCase().includes(q);
-        const matchesDesc = cat.description.toLowerCase().includes(q);
+        const matchesDesc = (cat.description ?? "").toLowerCase().includes(q);
         if (!matchesName && !matchesSlug && !matchesDesc) return false;
       }
 
@@ -130,19 +132,22 @@ export function AdminCategoriesList() {
   };
 
   const executeToggle = async (cat: AdminCategory) => {
+    if (updatingRef.current) return;
+    updatingRef.current = true;
+    setUpdatingId(cat.id);
     try {
-      const res = await fetch(`/api/admin/categories/${cat.id}`, {
+      const res = await fetch(`/api/admin/categories/${encodeURIComponent(cat.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive: !cat.isActive }),
       });
       const data = await res.json();
-      if (res.ok && data.ok) {
+      if (res.ok && data.ok && data.category) {
         setCategories((prev) =>
-          prev.map((c) => (c.id === cat.id ? { ...c, isActive: !cat.isActive } : c))
+          prev.map((c) => (c.id === cat.id ? { ...c, ...data.category, description: data.category.description ?? "" } : c))
         );
         showToast(
-          !cat.isActive
+          data.category.isActive
             ? `Category "${cat.name}" activated`
             : `Category "${cat.name}" deactivated`
         );
@@ -151,8 +156,11 @@ export function AdminCategoriesList() {
       }
     } catch {
       showToast("Network error while updating category status");
+    } finally {
+      setCategoryToDeactivate(null);
+      setUpdatingId(null);
+      updatingRef.current = false;
     }
-    setCategoryToDeactivate(null);
   };
 
   const handleClearFilters = () => {
@@ -215,7 +223,9 @@ export function AdminCategoriesList() {
         </div>
       </div>
 
-      {showSkeletonDemo ? (
+      {loadError ? (
+        <div role="alert" className="space-y-3 p-4"><p>{loadError}</p><button type="button" onClick={() => setLoadAttempt(n => n + 1)} className="btn-base btn-primary">Retry</button></div>
+      ) : loading || showSkeletonDemo ? (
         <AdminCategoriesSkeleton />
       ) : (
         <>
@@ -398,7 +408,6 @@ export function AdminCategoriesList() {
               <h2 className="sr-only">Category List</h2>
               {/* DESKTOP TABLE (>= 1024px) */}
               <div
-                ref={dropdownRef}
                 className="hidden lg:block rounded-2xl bg-surface border border-neutral-200/80 shadow-xs overflow-visible"
               >
                 <table className="w-full text-left border-collapse">
@@ -504,7 +513,7 @@ export function AdminCategoriesList() {
 
                           {/* Action Menu (3-dot) */}
                           <td className="py-3.5 px-4 text-right relative">
-                            <div className="inline-block text-left">
+                            <div data-category-menu className="inline-block text-left">
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -545,7 +554,8 @@ export function AdminCategoriesList() {
                                   {/* Activate / Deactivate Toggle */}
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleClick(cat)}
+                                    disabled={updatingId !== null}
+                                onClick={() => handleToggleClick(cat)}
                                     className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold transition-colors cursor-pointer text-left ${
                                       cat.isActive
                                         ? "text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900"
@@ -601,7 +611,7 @@ export function AdminCategoriesList() {
                         </div>
 
                         {/* Mobile 3-dot dropdown */}
-                        <div className="relative">
+                        <div data-category-menu className="relative">
                           <button
                             type="button"
                             onClick={() =>
@@ -633,6 +643,7 @@ export function AdminCategoriesList() {
                               <div className="my-1 border-t border-neutral-100" />
                               <button
                                 type="button"
+                                disabled={updatingId !== null}
                                 onClick={() => handleToggleClick(cat)}
                                 className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold text-left"
                               >
@@ -723,10 +734,11 @@ export function AdminCategoriesList() {
               </button>
               <button
                 type="button"
+                disabled={updatingId !== null}
                 onClick={() => executeToggle(categoryToDeactivate)}
                 className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs sm:text-sm font-bold transition-all cursor-pointer"
               >
-                Confirm Deactivation
+                {updatingId ? "Updating…" : "Confirm Deactivation"}
               </button>
             </div>
           </div>
