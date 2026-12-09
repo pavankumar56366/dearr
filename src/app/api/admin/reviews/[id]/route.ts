@@ -1,9 +1,19 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { requireAdmin, handleAuthError, assertSafeOrigin, jsonPrivate } from "@/lib/server";
 import { getAdminReviewById, updateAdminReview } from "@/lib/server/review";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+const ReviewPatchSchema = z.object({
+  status: z.enum(["pending", "approved", "rejected", "flagged"]).optional(),
+  adminNote: z.string().max(1000).optional(),
+  showOnHomepage: z.boolean().optional(),
+  homepageSortOrder: z.number().int().min(0).max(10000).optional(),
+  customerAvatarUrl: z.string().max(500).nullable().optional(),
+});
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -30,7 +40,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 }
 
 /**
- * PATCH /api/admin/reviews/[id] — Moderate review status and update internal notes.
+ * PATCH /api/admin/reviews/[id] — Moderate review status, internal notes, homepage flag, order, or avatar.
  */
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
@@ -39,15 +49,30 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const { id } = await context.params;
     const decodedId = decodeURIComponent(id);
 
-    const body = await request.json();
-    const updated = await updateAdminReview(decodedId, {
-      status: body.status,
-      adminNote: body.adminNote,
-    });
+    const rawBody = await request.json().catch(() => null);
+    const parsed = ReviewPatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return jsonPrivate({ ok: false, error: "Invalid review update payload" }, { status: 400 });
+    }
+
+    let updated;
+    try {
+      updated = await updateAdminReview(decodedId, parsed.data);
+    } catch (validationErr: unknown) {
+      return jsonPrivate(
+        {
+          ok: false,
+          error: validationErr instanceof Error ? validationErr.message : "Invalid review update",
+        },
+        { status: 400 }
+      );
+    }
 
     if (!updated) {
       return jsonPrivate({ ok: false, error: "Review not found or update failed" }, { status: 404 });
     }
+
+    revalidatePath("/");
 
     return jsonPrivate({ ok: true, review: updated });
   } catch (err: unknown) {

@@ -4,12 +4,17 @@ import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
+  AdminMarketingReview,
   AdminReview,
+  HomepageSelectionRef,
+  MarketingReviewStatus,
   ReviewStatus,
   getReviewMetrics,
 } from "@/lib/admin-reviews";
-import { getAllAdminProducts } from "@/lib/admin-catalog";
-import { getAllAdminCustomers } from "@/lib/admin-customers";
+import { isUploadPath } from "@/lib/product-image";
+import { HomepageReviewsManager } from "./HomepageReviewsManager";
+import { MarketingReviewFormModal } from "./MarketingReviewFormModal";
+import { MarketingReviewsSection } from "./MarketingReviewsSection";
 import {
   SearchIcon,
   XIcon,
@@ -23,9 +28,6 @@ import {
   ShieldAlertIcon,
   ClockIcon,
   PackageIcon,
-  UserIcon,
-  TrendingUpIcon,
-  CalendarIcon,
   CheckIcon,
 } from "../AdminIcons";
 import { AdminReviewsSkeleton } from "./AdminReviewsSkeleton";
@@ -33,9 +35,43 @@ import { AdminReviewsSkeleton } from "./AdminReviewsSkeleton";
 type RatingFilter = "ALL" | 1 | 2 | 3 | 4 | 5;
 type PurchaseFilter = "ALL" | "VERIFIED" | "UNVERIFIED";
 type DateFilter = "ALL" | "TODAY" | "7DAYS" | "30DAYS";
+type HomepageFilter = "ALL" | "SELECTED" | "UNSELECTED";
+type ManagementCategory = "customer" | "marketing";
+
+function computeOrderedKeys(
+  customerList: AdminReview[],
+  marketingList: AdminMarketingReview[]
+): string[] {
+  const combined: Array<{ key: string; sortOrder: number; createdAt: string }> = [];
+  for (const r of customerList) {
+    if (r.showOnHomepage) {
+      combined.push({
+        key: `customer:${r.id}`,
+        sortOrder: r.homepageSortOrder ?? 0,
+        createdAt: r.createdAt,
+      });
+    }
+  }
+  for (const m of marketingList) {
+    if (m.showOnHomepage) {
+      combined.push({
+        key: `marketing:${m.id}`,
+        sortOrder: m.homepageSortOrder ?? 0,
+        createdAt: m.createdAt,
+      });
+    }
+  }
+  return combined
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt))
+    .map((x) => x.key);
+}
 
 export function AdminReviewsList() {
   const [reviews, setReviews] = useState<AdminReview[]>([]);
+  const [marketingReviews, setMarketingReviews] = useState<AdminMarketingReview[]>([]);
+  const [activeCategory, setActiveCategory] = useState<ManagementCategory>("customer");
+  const [isMarketingModalOpen, setIsMarketingModalOpen] = useState(false);
+  const [editingMarketingItem, setEditingMarketingItem] = useState<AdminMarketingReview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -43,6 +79,14 @@ export function AdminReviewsList() {
   const [selectedRating, setSelectedRating] = useState<RatingFilter>("ALL");
   const [selectedPurchase, setSelectedPurchase] = useState<PurchaseFilter>("ALL");
   const [selectedDateRange, setSelectedDateRange] = useState<DateFilter>("ALL");
+  const [selectedHomepage, setSelectedHomepage] = useState<HomepageFilter>("ALL");
+
+  // Draft Homepage Curation State ("Preview Before Publishing")
+  const [draftSelectedKeys, setDraftSelectedKeys] = useState<string[]>([]);
+  const [draftCustomerStatuses, setDraftCustomerStatuses] = useState<Record<string, ReviewStatus>>({});
+  const [draftMarketingStatuses, setDraftMarketingStatuses] = useState<Record<string, MarketingReviewStatus>>({});
+  const [isPublishingHomepage, setIsPublishingHomepage] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
   const [showSkeletonDemo, setShowSkeletonDemo] = useState(false);
@@ -70,15 +114,30 @@ export function AdminReviewsList() {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch("/api/admin/reviews");
-      if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
+      const [revRes, mktRes] = await Promise.all([
+        fetch("/api/admin/reviews"),
+        fetch("/api/admin/marketing-reviews"),
+      ]);
+      if (!revRes.ok) {
+        if (revRes.status === 401 || revRes.status === 403) {
           throw new Error("Admin authorization required to view reviews.");
         }
         throw new Error("Failed to load customer reviews.");
       }
-      const data = await res.json();
-      setReviews(data.reviews || []);
+      const revData = await revRes.json();
+      const loadedReviews: AdminReview[] = revData.reviews || [];
+      let loadedMarketing: AdminMarketingReview[] = [];
+      if (mktRes.ok) {
+        const mktData = await mktRes.json().catch(() => null);
+        loadedMarketing = mktData?.marketingReviews || [];
+      }
+
+      setReviews(loadedReviews);
+      setMarketingReviews(loadedMarketing);
+      setDraftSelectedKeys(computeOrderedKeys(loadedReviews, loadedMarketing));
+      setDraftCustomerStatuses({});
+      setDraftMarketingStatuses({});
+      setPublishError(null);
     } catch (err: any) {
       setError(err.message || "Failed to load reviews.");
     } finally {
@@ -124,7 +183,8 @@ export function AdminReviewsList() {
     selectedStatus !== "ALL" ||
     selectedRating !== "ALL" ||
     selectedPurchase !== "ALL" ||
-    selectedDateRange !== "ALL";
+    selectedDateRange !== "ALL" ||
+    selectedHomepage !== "ALL";
 
   // Filter reset
   const handleClearAllFilters = () => {
@@ -133,18 +193,294 @@ export function AdminReviewsList() {
     setSelectedRating("ALL");
     setSelectedPurchase("ALL");
     setSelectedDateRange("ALL");
+    setSelectedHomepage("ALL");
   };
 
-  // Product and Customer lookup maps for safe historical fallback
-  const validProductSlugs = useMemo(() => {
-    const prods = getAllAdminProducts();
-    return new Set(prods.map((p) => p.slug));
-  }, []);
+  // Ordered saved keys from MySQL
+  const savedSelectedKeys = useMemo(() => {
+    return computeOrderedKeys(reviews, marketingReviews);
+  }, [reviews, marketingReviews]);
 
-  const validCustomerIds = useMemo(() => {
-    const custs = getAllAdminCustomers();
-    return new Set(custs.map((c) => c.id));
-  }, []);
+  const hasUnsavedHomepageChanges = useMemo(() => {
+    if (draftSelectedKeys.length !== savedSelectedKeys.length) return true;
+    for (let i = 0; i < draftSelectedKeys.length; i++) {
+      if (draftSelectedKeys[i] !== savedSelectedKeys[i]) return true;
+    }
+    for (const [id, status] of Object.entries(draftCustomerStatuses)) {
+      const current = reviews.find((r) => r.id === id);
+      if (current && current.status !== status) return true;
+    }
+    for (const [id, status] of Object.entries(draftMarketingStatuses)) {
+      const current = marketingReviews.find((m) => m.id === id);
+      if (current && current.status !== status) return true;
+    }
+    return false;
+  }, [draftSelectedKeys, savedSelectedKeys, draftCustomerStatuses, draftMarketingStatuses, reviews, marketingReviews]);
+
+  const handleToggleKey = (key: string) => {
+    setDraftSelectedKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const handleMoveHomepageItem = (key: string, direction: -1 | 1) => {
+    setDraftSelectedKeys((prev) => {
+      const idx = prev.indexOf(key);
+      if (idx === -1) return prev;
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleToggleDraftEnable = (kind: "customer" | "marketing", id: string) => {
+    if (kind === "customer") {
+      const rev = reviews.find((r) => r.id === id);
+      if (!rev) return;
+      const current = draftCustomerStatuses[id] ?? rev.status;
+      setDraftCustomerStatuses((prev) => ({
+        ...prev,
+        [id]: current === "approved" ? "rejected" : "approved",
+      }));
+      return;
+    }
+    const mkt = marketingReviews.find((m) => m.id === id);
+    if (!mkt) return;
+    const current = draftMarketingStatuses[id] ?? mkt.status;
+    setDraftMarketingStatuses((prev) => ({
+      ...prev,
+      [id]: current === "published" ? "disabled" : "published",
+    }));
+  };
+
+  const handleDiscardHomepageDraft = () => {
+    setDraftSelectedKeys(savedSelectedKeys);
+    setDraftCustomerStatuses({});
+    setDraftMarketingStatuses({});
+    setPublishError(null);
+  };
+
+  const handlePublishHomepageDraft = async () => {
+    try {
+      setIsPublishingHomepage(true);
+      setPublishError(null);
+      const cleanCustomerOverrides: Record<string, ReviewStatus> = {};
+      for (const [id, st] of Object.entries(draftCustomerStatuses)) {
+        const current = reviews.find((r) => r.id === id);
+        if (current && current.status !== st) {
+          cleanCustomerOverrides[id] = st;
+        }
+      }
+      const cleanMarketingOverrides: Record<string, MarketingReviewStatus> = {};
+      for (const [id, st] of Object.entries(draftMarketingStatuses)) {
+        const current = marketingReviews.find((m) => m.id === id);
+        if (current && current.status !== st) {
+          cleanMarketingOverrides[id] = st;
+        }
+      }
+
+      const selectedItems: HomepageSelectionRef[] = draftSelectedKeys
+        .map((key) => {
+          const [kind, ...rest] = key.split(":");
+          const id = rest.join(":");
+          if ((kind === "customer" || kind === "marketing") && id) {
+            return { kind, id } as HomepageSelectionRef;
+          }
+          return null;
+        })
+        .filter((v): v is HomepageSelectionRef => Boolean(v));
+
+      const res = await fetch("/api/admin/reviews/homepage", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          selectedItems,
+          customerStatusOverrides: cleanCustomerOverrides,
+          marketingStatusOverrides: cleanMarketingOverrides,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "Failed to publish homepage reviews.");
+      }
+
+      const updatedReviews: AdminReview[] = data.reviews || [];
+      const updatedMarketing: AdminMarketingReview[] = data.marketingReviews || [];
+      setReviews(updatedReviews);
+      setMarketingReviews(updatedMarketing);
+      setDraftSelectedKeys(computeOrderedKeys(updatedReviews, updatedMarketing));
+      setDraftCustomerStatuses({});
+      setDraftMarketingStatuses({});
+      showToast("Homepage showcase published live!");
+    } catch (err: any) {
+      setPublishError(err?.message || "Failed to publish homepage reviews.");
+    } finally {
+      setIsPublishingHomepage(false);
+    }
+  };
+
+  const handleQuickToggleStatus = async (review: AdminReview) => {
+    const nextStatus: ReviewStatus =
+      review.status === "approved" ? "rejected" : "approved";
+    try {
+      const res = await fetch(`/api/admin/reviews/${review.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data?.review) {
+        throw new Error(data?.error || "Failed to update review visibility");
+      }
+      setReviews((prev) =>
+        prev.map((r) => (r.id === data.review.id ? data.review : r))
+      );
+      setDraftCustomerStatuses((prev) => {
+        if (!(review.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[review.id];
+        return copy;
+      });
+      showToast(
+        nextStatus === "approved"
+          ? "Review enabled & live changes synced"
+          : "Review disabled & hidden from storefront"
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Failed to toggle review status");
+    }
+  };
+
+  const handleSavedMarketingReview = (saved: AdminMarketingReview) => {
+    setMarketingReviews((prev) => {
+      const exists = prev.some((m) => m.id === saved.id);
+      return exists ? prev.map((m) => (m.id === saved.id ? saved : m)) : [saved, ...prev];
+    });
+    const key = `marketing:${saved.id}`;
+    setDraftSelectedKeys((prev) => {
+      if (saved.showOnHomepage) {
+        return prev.includes(key) ? prev : [...prev, key];
+      }
+      return prev.filter((k) => k !== key);
+    });
+    setDraftMarketingStatuses((prev) => {
+      if (!(saved.id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[saved.id];
+      return copy;
+    });
+    setIsMarketingModalOpen(false);
+    setEditingMarketingItem(null);
+    showToast(
+      saved.status === "published"
+        ? "Marketing highlight published cleanly"
+        : "Marketing highlight saved"
+    );
+  };
+
+  const handleQuickMarketingStatus = async (
+    item: AdminMarketingReview,
+    nextStatus: MarketingReviewStatus
+  ) => {
+    try {
+      const res = await fetch(`/api/admin/marketing-reviews/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data?.marketingReview) {
+        throw new Error(data?.error || "Failed to update marketing review");
+      }
+      setMarketingReviews((prev) =>
+        prev.map((m) => (m.id === data.marketingReview.id ? data.marketingReview : m))
+      );
+      setDraftMarketingStatuses((prev) => {
+        if (!(item.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[item.id];
+        return copy;
+      });
+      showToast(
+        nextStatus === "published"
+          ? "Marketing highlight published"
+          : "Marketing highlight disabled"
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update marketing status");
+    }
+  };
+
+  const handleDeleteMarketingReview = async (id: string) => {
+    try {
+      const res = await fetch(`/api/admin/marketing-reviews/${id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "Failed to delete marketing review");
+      }
+      setMarketingReviews((prev) => prev.filter((m) => m.id !== id));
+      setDraftSelectedKeys((prev) => prev.filter((k) => k !== `marketing:${id}`));
+      showToast("Marketing highlight deleted");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete marketing review");
+    }
+  };
+
+  const handleUploadAvatar = async (reviewId: string, file: File) => {
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const uploadRes = await fetch("/api/admin/products/images", {
+        method: "POST",
+        body: formData,
+      });
+      const uploadData = await uploadRes.json().catch(() => null);
+      if (!uploadRes.ok || !uploadData?.ok || !uploadData?.image?.url) {
+        throw new Error(uploadData?.error || "Failed to upload customer photo");
+      }
+
+      const patchRes = await fetch(`/api/admin/reviews/${reviewId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerAvatarUrl: uploadData.image.url }),
+      });
+      const patchData = await patchRes.json().catch(() => null);
+      if (!patchRes.ok || !patchData?.ok || !patchData?.review) {
+        throw new Error(patchData?.error || "Failed to save customer photo");
+      }
+      setReviews((prev) =>
+        prev.map((r) => (r.id === patchData.review.id ? patchData.review : r))
+      );
+      showToast("Customer profile photo updated");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to upload customer photo");
+    }
+  };
+
+  const handleRemoveAvatar = async (reviewId: string) => {
+    try {
+      const patchRes = await fetch(`/api/admin/reviews/${reviewId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerAvatarUrl: null }),
+      });
+      const patchData = await patchRes.json().catch(() => null);
+      if (!patchRes.ok || !patchData?.ok || !patchData?.review) {
+        throw new Error(patchData?.error || "Failed to remove customer photo");
+      }
+      setReviews((prev) =>
+        prev.map((r) => (r.id === patchData.review.id ? patchData.review : r))
+      );
+      showToast("Customer profile photo reset to initials");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to reset customer photo");
+    }
+  };
 
   // Composable filter logic
   const filteredReviews = useMemo(() => {
@@ -211,6 +547,14 @@ export function AdminReviewsList() {
         }
       }
 
+      // 6. Homepage Filter
+      if (selectedHomepage === "SELECTED" && !draftSelectedKeys.includes(`customer:${review.id}`)) {
+        return false;
+      }
+      if (selectedHomepage === "UNSELECTED" && draftSelectedKeys.includes(`customer:${review.id}`)) {
+        return false;
+      }
+
       return true;
     });
   }, [
@@ -220,6 +564,8 @@ export function AdminReviewsList() {
     selectedRating,
     selectedPurchase,
     selectedDateRange,
+    selectedHomepage,
+    draftSelectedKeys,
   ]);
 
   // Open moderation modal
@@ -414,8 +760,18 @@ export function AdminReviewsList() {
           </p>
         </div>
 
-        {/* Skeleton Toggle */}
-        <div className="flex items-center gap-2">
+        {/* Header CTA + Skeleton Toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingMarketingItem(null);
+              setIsMarketingModalOpen(true);
+            }}
+            className="px-3.5 py-2 rounded-xl bg-primary hover:bg-[#91BC7A] text-neutral-900 text-xs font-bold shadow-xs transition-all cursor-pointer"
+          >
+            + Create Marketing Review
+          </button>
           <button
             type="button"
             onClick={() => setShowSkeletonDemo(!showSkeletonDemo)}
@@ -489,7 +845,7 @@ export function AdminReviewsList() {
                 {metrics.approvedReviews}
               </div>
               <div className="text-[11px] text-neutral-500 font-medium">
-                Ready for publish
+                {metrics.homepageFeaturedReviews} live on homepage
               </div>
             </div>
 
@@ -535,8 +891,87 @@ export function AdminReviewsList() {
           </div>
 
           {/* ====================================================================
-              2. SEARCH & COMPOSABLE FILTERS TOOLBAR
+              1B. UNIFIED HOMEPAGE SHOWCASE CURATOR ("OUR CLIENTS SAY")
               ==================================================================== */}
+          <HomepageReviewsManager
+            reviews={reviews}
+            marketingReviews={marketingReviews}
+            draftSelectedKeys={draftSelectedKeys}
+            draftCustomerStatuses={draftCustomerStatuses}
+            draftMarketingStatuses={draftMarketingStatuses}
+            hasUnsavedChanges={hasUnsavedHomepageChanges}
+            isPublishing={isPublishingHomepage}
+            publishError={publishError}
+            onMoveItem={handleMoveHomepageItem}
+            onDeselectItem={handleToggleKey}
+            onToggleEnable={handleToggleDraftEnable}
+            onUploadAvatar={handleUploadAvatar}
+            onRemoveAvatar={handleRemoveAvatar}
+            onEditMarketing={(item) => {
+              setEditingMarketingItem(item);
+              setIsMarketingModalOpen(true);
+            }}
+            onDiscardDraft={handleDiscardHomepageDraft}
+            onPublishDraft={handlePublishHomepageDraft}
+          />
+
+          {/* ====================================================================
+              1C. SEPARATE MANAGEMENT CATEGORY SWITCHER
+              ==================================================================== */}
+          <div
+            role="tablist"
+            aria-label="Review Management Categories"
+            className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-neutral-100 border border-neutral-200/80 w-fit"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === "customer"}
+              onClick={() => setActiveCategory("customer")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeCategory === "customer"
+                  ? "bg-white text-neutral-900 shadow-2xs"
+                  : "text-neutral-600 hover:text-neutral-900"
+              }`}
+            >
+              Genuine Customer Reviews ({reviews.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === "marketing"}
+              onClick={() => setActiveCategory("marketing")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeCategory === "marketing"
+                  ? "bg-white text-neutral-900 shadow-2xs"
+                  : "text-neutral-600 hover:text-neutral-900"
+              }`}
+            >
+              Marketing Reviews ({marketingReviews.length})
+            </button>
+          </div>
+
+          {activeCategory === "marketing" ? (
+            <MarketingReviewsSection
+              marketingReviews={marketingReviews}
+              draftSelectedKeys={draftSelectedKeys}
+              onToggleHomepageSelect={(id) => handleToggleKey(`marketing:${id}`)}
+              onCreateNew={() => {
+                setEditingMarketingItem(null);
+                setIsMarketingModalOpen(true);
+              }}
+              onEdit={(item) => {
+                setEditingMarketingItem(item);
+                setIsMarketingModalOpen(true);
+              }}
+              onQuickStatusChange={handleQuickMarketingStatus}
+              onDelete={handleDeleteMarketingReview}
+            />
+          ) : (
+            <>
+              {/* ====================================================================
+                  2. SEARCH & COMPOSABLE FILTERS TOOLBAR
+                  ==================================================================== */}
           <div className="p-4 rounded-2xl bg-surface border border-neutral-200/80 shadow-2xs space-y-3">
             <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
               {/* Search Bar */}
@@ -566,7 +1001,7 @@ export function AdminReviewsList() {
               </div>
 
               {/* Composable Filters Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {/* 1. Status Filter */}
                 <select
                   value={selectedStatus}
@@ -631,6 +1066,20 @@ export function AdminReviewsList() {
                   <option value="TODAY">Today</option>
                   <option value="7DAYS">Last 7 Days</option>
                   <option value="30DAYS">Last 30 Days</option>
+                </select>
+
+                {/* 5. Homepage Showcase Filter */}
+                <select
+                  value={selectedHomepage}
+                  onChange={(e) =>
+                    setSelectedHomepage(e.target.value as HomepageFilter)
+                  }
+                  aria-label="Filter by homepage selection"
+                  className="h-10 px-3 rounded-xl border border-neutral-200 bg-canvas text-xs font-semibold text-neutral-700 focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer col-span-2 sm:col-span-1"
+                >
+                  <option value="ALL">All Placements</option>
+                  <option value="SELECTED">Selected for Homepage</option>
+                  <option value="UNSELECTED">Not on Homepage</option>
                 </select>
               </div>
             </div>
@@ -701,7 +1150,7 @@ export function AdminReviewsList() {
                       <th className="py-3.5 px-4">Product</th>
                       <th className="py-3.5 px-4">Customer</th>
                       <th className="py-3.5 px-4">Rating</th>
-                      <th className="py-3.5 px-4 text-center">Purchase</th>
+                      <th className="py-3.5 px-4 text-center">Homepage</th>
                       <th className="py-3.5 px-4">Date</th>
                       <th className="py-3.5 px-4">Status</th>
                       <th className="py-3.5 pl-4 pr-6 text-right">Actions</th>
@@ -710,8 +1159,10 @@ export function AdminReviewsList() {
                   <tbody className="divide-y divide-neutral-100 text-xs">
                     {filteredReviews.map((review) => {
                       const isDropdownOpen = openDropdownId === review.id;
-                      const hasValidProduct = validProductSlugs.has(review.productSlug);
-                      const hasValidCustomer = validCustomerIds.has(review.customerId);
+                      const hasValidProduct = Boolean(review.productExists && review.productSlug);
+                      const hasValidCustomer = Boolean(review.customerExists && review.customerId);
+                      const draftIdx = draftSelectedKeys.indexOf(`customer:${review.id}`);
+                      const isSelectedForHomepage = draftIdx !== -1;
 
                       return (
                         <tr
@@ -751,6 +1202,7 @@ export function AdminReviewsList() {
                                       src={review.productImage}
                                       alt={review.productName}
                                       fill
+                                      unoptimized={isUploadPath(review.productImage)}
                                       className="object-cover"
                                       sizes="32px"
                                     />
@@ -760,9 +1212,16 @@ export function AdminReviewsList() {
                                     <PackageIcon size={14} />
                                   </div>
                                 )}
-                                <span className="font-medium text-neutral-800 group-hover/prod:text-primary-dark transition-colors line-clamp-2 text-xs">
-                                  {review.productName}
-                                </span>
+                                <div className="min-w-0">
+                                  <span className="font-medium text-neutral-800 group-hover/prod:text-primary-dark transition-colors line-clamp-2 text-xs">
+                                    {review.productName}
+                                  </span>
+                                  {!review.productIsActive && (
+                                    <span className="block text-[10px] text-amber-700 font-semibold">
+                                      Inactive
+                                    </span>
+                                  )}
+                                </div>
                               </Link>
                             ) : (
                               <span className="text-neutral-400 italic text-[11px]">
@@ -802,18 +1261,27 @@ export function AdminReviewsList() {
                             {renderStarRating(review.rating)}
                           </td>
 
-                          {/* Purchase Verification */}
+                          {/* Homepage Showcase Toggle */}
                           <td className="py-4 px-4 text-center whitespace-nowrap">
-                            {review.verifiedPurchase ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                                <CheckIcon size={12} className="text-emerald-600" />
-                                <span>Verified</span>
-                              </span>
-                            ) : (
-                              <span className="text-[11px] font-medium text-neutral-400">
-                                Unverified
-                              </span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleToggleKey(`customer:${review.id}`)}
+                              aria-pressed={isSelectedForHomepage}
+                              className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${
+                                isSelectedForHomepage
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                                  : "bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-100"
+                              }`}
+                            >
+                              {isSelectedForHomepage ? (
+                                <>
+                                  <CheckIcon size={11} className="text-emerald-600" />
+                                  <span>#{draftIdx + 1}</span>
+                                </>
+                              ) : (
+                                <span>+ Feature</span>
+                              )}
+                            </button>
                           </td>
 
                           {/* Date */}
@@ -821,9 +1289,18 @@ export function AdminReviewsList() {
                             {formatDate(review.createdAt)}
                           </td>
 
-                          {/* Status */}
+                          {/* Status & Quick Enable/Disable */}
                           <td className="py-4 px-4 whitespace-nowrap">
-                            {renderStatusBadge(review.status)}
+                            <div className="flex items-center gap-2">
+                              {renderStatusBadge(review.status)}
+                              <button
+                                type="button"
+                                onClick={() => void handleQuickToggleStatus(review)}
+                                className="text-[10px] font-bold text-neutral-500 hover:text-neutral-900 underline cursor-pointer"
+                              >
+                                {review.status === "approved" ? "Disable" : "Enable"}
+                              </button>
+                            </div>
                           </td>
 
                           {/* Actions */}
@@ -920,8 +1397,10 @@ export function AdminReviewsList() {
               <div className="lg:hidden space-y-3">
                 {filteredReviews.map((review) => {
                   const isDropdownOpen = openDropdownId === review.id;
-                  const hasValidProduct = validProductSlugs.has(review.productSlug);
-                  const hasValidCustomer = validCustomerIds.has(review.customerId);
+                  const hasValidProduct = Boolean(review.productExists && review.productSlug);
+                  const hasValidCustomer = Boolean(review.customerExists && review.customerId);
+                  const draftIdx = draftSelectedKeys.indexOf(`customer:${review.id}`);
+                  const isSelectedForHomepage = draftIdx !== -1;
 
                   return (
                     <div
@@ -1068,19 +1547,32 @@ export function AdminReviewsList() {
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between pt-1">
+                        <div className="flex items-center justify-between pt-2">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleKey(`customer:${review.id}`)}
+                              className={`text-[10px] font-bold px-2.5 py-1 rounded-full border cursor-pointer ${
+                                isSelectedForHomepage
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                  : "bg-white text-neutral-600 border-neutral-200"
+                              }`}
+                            >
+                              {isSelectedForHomepage ? `Homepage #${draftIdx + 1}` : "+ Feature on Homepage"}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickToggleStatus(review)}
+                              className="text-[10px] font-bold px-2 py-1 rounded-full border border-neutral-200 text-neutral-700 bg-white cursor-pointer"
+                            >
+                              {review.status === "approved" ? "Disable" : "Enable"}
+                            </button>
+                          </div>
+
                           <span className="font-mono text-[11px] text-neutral-500">
                             {formatDate(review.createdAt)}
                           </span>
-                          {review.verifiedPurchase ? (
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                              Verified Purchase
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-neutral-400">
-                              Unverified
-                            </span>
-                          )}
                         </div>
                       </div>
                     </div>
@@ -1089,8 +1581,21 @@ export function AdminReviewsList() {
               </div>
             </>
           )}
+            </>
+          )}
         </>
       )}
+
+      {/* Marketing Review Create / Edit Modal */}
+      <MarketingReviewFormModal
+        isOpen={isMarketingModalOpen}
+        editingItem={editingMarketingItem}
+        onClose={() => {
+          setIsMarketingModalOpen(false);
+          setEditingMarketingItem(null);
+        }}
+        onSaved={handleSavedMarketingReview}
+      />
 
       {/* ====================================================================
           4. MODERATION CONFIRMATION MODAL
@@ -1151,7 +1656,7 @@ export function AdminReviewsList() {
               <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs flex items-start gap-2.5">
                 <CheckCircleIcon size={18} className="text-emerald-600 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
-                  Approving this review will make it eligible for future storefront display once the real review backend is connected.
+                  Approving enables this review for public display when selected in the Homepage Showcase.
                 </p>
               </div>
             )}
