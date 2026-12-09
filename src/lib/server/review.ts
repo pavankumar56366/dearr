@@ -9,6 +9,18 @@ export interface ReviewListFilters {
   productId?: string;
 }
 
+export interface PublicProductReview {
+  id: string;
+  customerName: string;
+  rating: number;
+  title: string;
+  comment: string;
+  productName: string;
+  productSlug: string;
+  productImage: string;
+  verifiedPurchase: boolean;
+}
+
 interface RawReviewRow {
   id: string;
   product_id: string;
@@ -109,6 +121,57 @@ export async function listAdminReviews(filters?: ReviewListFilters): Promise<Adm
 
   const rows = await query<RawReviewRow[]>(sql, params);
   return (rows || []).map(mapRowToAdminReview);
+}
+
+/**
+ * Lists approved public customer reviews for storefront testimonials.
+ * Explicitly omits customer_email and internal admin notes.
+ */
+export async function listPublicApprovedReviews(limit = 8): Promise<PublicProductReview[]> {
+  const safeLimit = Math.min(20, Math.max(1, Math.trunc(limit)));
+  const sql = `
+    SELECT
+      r.id,
+      r.product_id,
+      p.slug AS product_slug,
+      p.name AS product_name,
+      (SELECT storage_path FROM product_images WHERE product_id = p.id ORDER BY sort_order ASC LIMIT 1) AS product_image,
+      r.customer_name,
+      r.rating,
+      r.title,
+      r.comment,
+      r.verified_purchase
+    FROM reviews r
+    LEFT JOIN products p ON p.id = r.product_id
+    WHERE r.status = 'approved'
+    ORDER BY r.verified_purchase DESC, r.rating DESC, r.created_at DESC
+    LIMIT ${safeLimit}
+  `;
+
+  const rows = await query<Array<{
+    id: string;
+    product_id: string;
+    product_slug?: string | null;
+    product_name?: string | null;
+    product_image?: string | null;
+    customer_name: string;
+    rating: number;
+    title: string;
+    comment: string;
+    verified_purchase: number | boolean;
+  }>>(sql);
+
+  return (rows || []).map((row) => ({
+    id: row.id,
+    customerName: row.customer_name || "Dearr Customer",
+    rating: Math.min(5, Math.max(1, Number(row.rating || 5))),
+    title: row.title || "",
+    comment: row.comment || "",
+    productName: row.product_name || "Dearr 3D Print",
+    productSlug: row.product_slug || "",
+    productImage: row.product_image || "/product-samples/1.jpeg",
+    verifiedPurchase: Boolean(row.verified_purchase),
+  }));
 }
 
 /**

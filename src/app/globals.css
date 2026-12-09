@@ -382,6 +382,27 @@ a {
   animation: slide-up 0.3s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
+@keyframes dearr-testimonial-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.dearr-testimonial-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: dearr-testimonial-marquee 42s linear infinite;
+}
+
+.dearr-testimonial-viewport:hover .dearr-testimonial-track,
+.dearr-testimonial-viewport:focus-within .dearr-testimonial-track {
+  animation-play-state: paused;
+}
+
 /* ==========================================================================
    Utility — hide scrollbar
    ========================================================================== */

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CategoryRail } from "@/components/customer/home/AutoRail";
 import Image from "next/image";
 import Link from "next/link";
-import { Footer, ProductCard } from "@/components/customer/home";
+import { Footer, HomeTestimonials, ProductCard } from "@/components/customer/home";
 import HomeStructuredData from "@/components/customer/home/HomeStructuredData";
 import {
   CollectionHero,
@@ -15,6 +15,7 @@ import {
   listCategories,
   listProducts,
   getActiveDiscounts,
+  listPublicApprovedReviews,
   type Discount,
   type Product,
   type Category,
@@ -79,15 +80,17 @@ function selectOffer(
 }
 
 export default async function HomePage() {
-  const [cats, featured, newest, promotions] = await Promise.allSettled([
+  const [cats, featured, newest, promotions, approvedReviews] = await Promise.allSettled([
     listCategories({ isActive: true }),
     listProducts({ isActive: true, isFeatured: true, pageSize: 8 }),
     listProducts({ isActive: true, sort: "newest", pageSize: 8 }),
     getActiveDiscounts(),
+    listPublicApprovedReviews(8),
   ]);
   const categories = cats.status === "fulfilled" ? cats.value : [];
   const picks = featured.status === "fulfilled" ? featured.value.products : [];
   const arrivals = newest.status === "fulfilled" ? newest.value.products : [];
+  const reviews = approvedReviews.status === "fulfilled" ? approvedReviews.value : [];
   const products = [...picks, ...arrivals];
   const rail = picks.length ? picks : arrivals;
   const slides = rail.slice(0, 4).map((p) => ({
@@ -190,6 +193,7 @@ export default async function HomePage() {
           </div>
         </section>
       )}
+      <HomeTestimonials reviews={reviews} />
       <HomeStructuredData products={products} />
       <Footer />
     </main>

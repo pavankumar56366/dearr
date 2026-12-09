@@ -152,30 +152,79 @@ export default function ProductGallery({
     }
   };
 
-  // Touch Swipe navigation
-  const touchStartX = useRef<number | null>(null);
-  const touchEndX = useRef<number | null>(null);
+  // Interactive swipe/drag animation state (supports both touch & pointer swipes)
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const swipeStartX = useRef<number | null>(null);
+  const swipeStartY = useRef<number | null>(null);
+  const swipeAxisLocked = useRef<"x" | "y" | null>(null);
+
+  const resetSwipe = useCallback(() => {
+    swipeStartX.current = null;
+    swipeStartY.current = null;
+    swipeAxisLocked.current = null;
+    setIsDragging(false);
+    setDragOffsetPx(0);
+  }, []);
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.targetTouches[0].clientX;
+    if (!hasMultipleImages || e.targetTouches.length !== 1) return;
+    swipeStartX.current = e.targetTouches[0].clientX;
+    swipeStartY.current = e.targetTouches[0].clientY;
+    swipeAxisLocked.current = null;
+    setIsDragging(true);
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    touchEndX.current = e.targetTouches[0].clientX;
+    if (!isDragging || swipeStartX.current === null || swipeStartY.current === null) return;
+    const dx = e.targetTouches[0].clientX - swipeStartX.current;
+    const dy = e.targetTouches[0].clientY - swipeStartY.current;
+
+    if (!swipeAxisLocked.current) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      swipeAxisLocked.current = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+    }
+
+    if (swipeAxisLocked.current === "x") {
+      setDragOffsetPx(dx);
+    }
   };
 
   const handleTouchEnd = () => {
-    if (touchStartX.current === null || touchEndX.current === null) return;
-    const diff = touchStartX.current - touchEndX.current;
-    if (Math.abs(diff) > 40) {
-      if (diff > 0) {
-        handleNext(); // Swiped left -> next
+    if (!isDragging) return;
+    if (swipeAxisLocked.current === "x" && Math.abs(dragOffsetPx) > 40) {
+      if (dragOffsetPx < 0) {
+        handleNext(); // Swiped left -> slide to next image
       } else {
-        handlePrev(); // Swiped right -> prev
+        handlePrev(); // Swiped right -> slide to previous image
       }
     }
-    touchStartX.current = null;
-    touchEndX.current = null;
+    resetSwipe();
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (!hasMultipleImages || e.pointerType !== "mouse" || e.button !== 0) return;
+    swipeStartX.current = e.clientX;
+    swipeStartY.current = e.clientY;
+    swipeAxisLocked.current = "x";
+    setIsDragging(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging || e.pointerType !== "mouse" || swipeStartX.current === null) return;
+    setDragOffsetPx(e.clientX - swipeStartX.current);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (!isDragging || e.pointerType !== "mouse") return;
+    if (Math.abs(dragOffsetPx) > 45) {
+      if (dragOffsetPx < 0) {
+        handleNext();
+      } else {
+        handlePrev();
+      }
+    }
+    resetSwipe();
   };
 
   // Synchronized thumbnail auto-scroll
@@ -209,7 +258,9 @@ export default function ProductGallery({
     >
       {/* Primary Main Image Frame */}
       <div
-        className="relative aspect-square w-full rounded-2xl overflow-hidden select-none group"
+        className={`relative aspect-square w-full rounded-2xl overflow-hidden select-none group touch-pan-y ${
+          hasMultipleImages ? "cursor-grab active:cursor-grabbing" : ""
+        }`}
         style={{
           background: "var(--color-surface)",
           border: "1px solid var(--color-neutral-100)",
@@ -218,19 +269,42 @@ export default function ProductGallery({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={resetSwipe}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={resetSwipe}
       >
-        <Image
-          id="gallery-main-image"
-          src={currentImage}
-          alt={currentAltText}
-          fill
-          unoptimized={isUploadPath(currentImage)}
-          priority
-          sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 600px"
-          className={`object-cover transition-opacity duration-200 ${
-            isOutOfStock ? "opacity-75 grayscale-30" : ""
-          }`}
-        />
+        <div
+          className="flex h-full w-full will-change-transform"
+          style={{
+            transform: `translate3d(calc(-${selectedIndex * 100}% + ${dragOffsetPx}px), 0, 0)`,
+            transition: isDragging ? "none" : "transform 380ms cubic-bezier(0.22, 1, 0.36, 1)",
+          }}
+        >
+          {allImages.map((imgUrl, idx) => {
+            const slideAlt = hasMultipleImages
+              ? `${productName}${activeColorName ? ` in ${activeColorName}` : ""} — ${categoryName} 3D print photo ${idx + 1} of ${allImages.length}`
+              : currentAltText;
+            return (
+              <div key={`${imgUrl}-${idx}`} className="relative h-full w-full shrink-0">
+                <Image
+                  id={idx === selectedIndex ? "gallery-main-image" : undefined}
+                  src={imgUrl}
+                  alt={slideAlt}
+                  fill
+                  unoptimized={isUploadPath(imgUrl)}
+                  priority={idx === 0}
+                  draggable={false}
+                  sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 600px"
+                  className={`object-cover select-none ${
+                    isOutOfStock ? "opacity-75 grayscale-30" : ""
+                  }`}
+                />
+              </div>
+            );
+          })}
+        </div>
 
         {/* Counter Badge */}
         {hasMultipleImages && (

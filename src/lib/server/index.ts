@@ -264,7 +264,9 @@ export {
   listAdminReviews,
   getAdminReviewById,
   updateAdminReview,
+  listPublicApprovedReviews,
   type ReviewListFilters,
+  type PublicProductReview,
 } from "./review";
 
 export {

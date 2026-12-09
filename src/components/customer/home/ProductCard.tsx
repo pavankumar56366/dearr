@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { HeartIcon, CartIcon, CheckIcon } from "@/components/customer/Icons";
+import { HeartIcon, CartIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "@/components/customer/Icons";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import { useWishlist } from "@/context/WishlistContext";
-import { getProductPrimaryImage, isUploadPath } from "@/lib/product-image";
+import { getProductGalleryImages, getProductPrimaryImage, isUploadPath } from "@/lib/product-image";
 
 import { hasCatalogStock, type CatalogAvailability } from "@/lib/catalog-availability";
 
@@ -48,6 +48,50 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
   const [cartError, setCartError] = useState("");
   const needsOptions = product.requiresOptions || product.hasColors || product.variants?.some((variant: { isActive: boolean }) => variant.isActive);
   const displayImage = getProductPrimaryImage(product);
+  const galleryImages = useMemo(() => {
+    const imgs = Array.from(new Set(getProductGalleryImages(product, displayImage)));
+    return imgs.length > 0 ? imgs : [displayImage];
+  }, [product, displayImage]);
+  const hasMultipleImages = galleryImages.length > 1;
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const swipeStartX = useRef<number | null>(null);
+  const swipeMoved = useRef(false);
+
+  const handleSlideStep = (e: React.MouseEvent, delta: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setActiveImageIdx((prev) => (prev + delta + galleryImages.length) % galleryImages.length);
+  };
+
+  const handleCardTouchStart = (e: React.TouchEvent) => {
+    if (!hasMultipleImages || e.targetTouches.length !== 1) return;
+    swipeStartX.current = e.targetTouches[0].clientX;
+    swipeMoved.current = false;
+    setIsSwiping(true);
+  };
+
+  const handleCardTouchMove = (e: React.TouchEvent) => {
+    if (!isSwiping || swipeStartX.current === null) return;
+    const dx = e.targetTouches[0].clientX - swipeStartX.current;
+    if (Math.abs(dx) > 8) swipeMoved.current = true;
+    setDragOffsetPx(dx);
+  };
+
+  const handleCardTouchEnd = () => {
+    if (!isSwiping) return;
+    if (Math.abs(dragOffsetPx) > 30) {
+      if (dragOffsetPx < 0) {
+        setActiveImageIdx((prev) => (prev + 1) % galleryImages.length);
+      } else {
+        setActiveImageIdx((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
+      }
+    }
+    swipeStartX.current = null;
+    setDragOffsetPx(0);
+    setIsSwiping(false);
+  };
 
   const categoryName =
     typeof product.category === "object" && product.category !== null
@@ -105,21 +149,97 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
     >
       {/* Image Area */}
       <div
-        className="relative aspect-square w-full overflow-hidden bg-[#f4f7f2]"
+        className="relative aspect-square w-full overflow-hidden bg-[#f4f7f2] touch-pan-y"
+        onTouchStart={handleCardTouchStart}
+        onTouchMove={handleCardTouchMove}
+        onTouchEnd={handleCardTouchEnd}
+        onTouchCancel={() => {
+          swipeStartX.current = null;
+          setDragOffsetPx(0);
+          setIsSwiping(false);
+        }}
       >
-        <Link href={`/product/${product.slug}`} className="absolute inset-0 focus-visible:outline-offset-[-3px]" aria-label={`View ${product.name}`}>
-          <Image
-            src={displayImage}
-            alt={product.name}
-            fill
-            unoptimized={isUploadPath(displayImage)}
-            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
-            className={`object-cover transition-transform duration-300 group-hover:scale-105 ${
-              isOutOfStock ? "opacity-75 grayscale-30" : ""
-            }`}
-            priority={false}
-          />
+        <Link
+          href={`/product/${product.slug}`}
+          onClick={(e) => {
+            if (swipeMoved.current) {
+              e.preventDefault();
+              swipeMoved.current = false;
+            }
+          }}
+          className="absolute inset-0 focus-visible:outline-offset-[-3px]"
+          aria-label={`View ${product.name}`}
+        >
+          {hasMultipleImages ? (
+            <div
+              className="flex h-full w-full will-change-transform"
+              style={{
+                transform: `translate3d(calc(-${activeImageIdx * 100}% + ${dragOffsetPx}px), 0, 0)`,
+                transition: isSwiping ? "none" : "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)",
+              }}
+            >
+              {galleryImages.map((imgUrl, idx) => (
+                <div key={`${imgUrl}-${idx}`} className="relative h-full w-full shrink-0">
+                  <Image
+                    src={imgUrl}
+                    alt={`${product.name} — view ${idx + 1}`}
+                    fill
+                    unoptimized={isUploadPath(imgUrl)}
+                    sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+                    className={`object-cover transition-transform duration-300 group-hover:scale-105 ${
+                      isOutOfStock ? "opacity-75 grayscale-30" : ""
+                    }`}
+                    priority={false}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Image
+              src={displayImage}
+              alt={product.name}
+              fill
+              unoptimized={isUploadPath(displayImage)}
+              sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+              className={`object-cover transition-transform duration-300 group-hover:scale-105 ${
+                isOutOfStock ? "opacity-75 grayscale-30" : ""
+              }`}
+              priority={false}
+            />
+          )}
         </Link>
+
+        {/* Card Image Swipe Controls & Dots (when product has multiple images) */}
+        {hasMultipleImages && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => handleSlideStep(e, -1)}
+              aria-label={`Previous photo of ${product.name}`}
+              className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 z-10 w-7 h-7 rounded-full items-center justify-center bg-white/90 text-neutral-800 shadow-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white transition-all cursor-pointer"
+            >
+              <ChevronLeftIcon size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => handleSlideStep(e, 1)}
+              aria-label={`Next photo of ${product.name}`}
+              className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 z-10 w-7 h-7 rounded-full items-center justify-center bg-white/90 text-neutral-800 shadow-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white transition-all cursor-pointer"
+            >
+              <ChevronRightIcon size={14} />
+            </button>
+            <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 rounded-full bg-black/35 px-2 py-1 backdrop-blur-xs">
+              {galleryImages.map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    idx === activeImageIdx ? "w-3.5 bg-white" : "w-1.5 bg-white/60"
+                  }`}
+                />
+              ))}
+            </div>
+          </>
+        )}
 
         {/* Badges Overlay */}
         {!compact && <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-col gap-1.5 z-10">
