@@ -4,6 +4,7 @@ import {
   handleAuthError,
   listProducts,
   createProduct,
+  parseAdminProductMutationBody,
   ProductValidationError,
   ProductListFilters,
   assertSafeOrigin,
@@ -99,25 +100,26 @@ export async function POST(request: Request) {
       );
     }
 
+    const normalized = parseAdminProductMutationBody(body);
     const created = await createProduct({
       id: body.id,
-      categoryId: body.categoryId ?? body.category_id,
-      name: body.name,
-      slug: body.slug,
-      description: body.description,
-      price: body.price,
-      compareAtPrice: body.compareAtPrice ?? body.compare_at_price,
-      stockQuantity: body.stockQuantity ?? body.stock_quantity ?? 0,
-      isFeatured: body.isFeatured ?? body.is_featured,
-      isActive: body.isActive ?? body.is_active,
-      hasColors: body.hasColors ?? body.has_colors,
-      codEnabled: body.codEnabled !== undefined ? body.codEnabled : body.cod_enabled,
-      codFee: body.codFee !== undefined ? (body.codFee === null || body.codFee === "" ? null : Number(body.codFee)) : (body.cod_fee !== undefined ? (body.cod_fee === null || body.cod_fee === "" ? null : Number(body.cod_fee)) : undefined),
-      dispatchLeadDays: body.dispatchLeadDays !== undefined ? Number(body.dispatchLeadDays) : (body.dispatch_lead_days !== undefined ? Number(body.dispatch_lead_days) : undefined),
-      dispatchTimelineText: body.dispatchTimelineText !== undefined ? body.dispatchTimelineText : body.dispatch_timeline_text,
-      images: body.images,
-      variants: body.variants,
-      colors: body.colors,
+      name: normalized.name ?? body.name,
+      description: normalized.description ?? body.description,
+      price: normalized.price ?? body.price,
+      categoryId: normalized.categoryId,
+      slug: normalized.slug,
+      compareAtPrice: normalized.compareAtPrice,
+      stockQuantity: normalized.stockQuantity ?? 0,
+      isFeatured: normalized.isFeatured,
+      isActive: normalized.isActive,
+      hasColors: normalized.hasColors,
+      codEnabled: normalized.codEnabled,
+      codFee: normalized.codFee,
+      dispatchLeadDays: normalized.dispatchLeadDays,
+      dispatchTimelineText: normalized.dispatchTimelineText,
+      images: normalized.images,
+      variants: normalized.variants,
+      colors: normalized.colors,
     });
 
     return NextResponse.json(

@@ -10,6 +10,7 @@ import {
   resolveAuthoritativeUnitPrice,
   resolveAuthoritativeEffectiveStock,
 } from "./variant-resolver";
+import { getSchemaCapabilities } from "./schema-compat";
 
 // ---------------------------------------------------------------------------
 // Error Handling
@@ -239,6 +240,7 @@ export async function getOrCreateActiveCartForUser(userId: string): Promise<{
  * trusted decimal-safe server totals.
  */
 export async function getCartForUser(userId: string): Promise<CartRecord> {
+  await getSchemaCapabilities();
   const cart = await getOrCreateActiveCartForUser(userId);
 
   return readCart(cart);
@@ -248,6 +250,33 @@ async function readCart(
   cart: Awaited<ReturnType<typeof getOrCreateActiveCartForUser>>,
   connection?: PoolConnection
 ): Promise<CartRecord> {
+  const schemaCaps = await getSchemaCapabilities();
+  const variantReservedExpr = schemaCaps.stockReservationsHasVariantId
+    ? `(
+         SELECT COALESCE(SUM(sr.quantity), 0)
+         FROM stock_reservations sr
+         WHERE sr.variant_id = pv.id AND sr.status = 'active' AND sr.expires_at > NOW()
+       )`
+    : "0";
+  const colorReservedExpr = schemaCaps.stockReservationsHasColorId ? "pc.reserved_stock" : "0";
+  const codEnabledSelect = schemaCaps.productsHasCodEnabled ? "p.cod_enabled" : "1";
+  const hasColorsSelect = schemaCaps.productsHasHasColors ? "p.has_colors" : "0";
+  const colorImageExpr = schemaCaps.productImagesHasColorId
+    ? `(
+         SELECT pi.storage_path
+         FROM product_images pi
+         WHERE pi.product_id = p.id AND (pi.color_id = ci.color_id OR (ci.color_id IS NULL AND pi.color_id IS NULL))
+         ORDER BY pi.sort_order ASC, pi.created_at ASC
+         LIMIT 1
+       )`
+    : `(
+         SELECT pi.storage_path
+         FROM product_images pi
+         WHERE pi.product_id = p.id
+         ORDER BY pi.sort_order ASC, pi.created_at ASC
+         LIMIT 1
+       )`;
+
   const sql =
     `SELECT
        ci.id AS item_id,
@@ -265,8 +294,8 @@ async function readCart(
        p.compare_at_price AS p_compare_at_price,
        p.stock_quantity AS p_stock_quantity,
        p.is_active AS p_is_active,
-       p.has_colors AS p_has_colors,
-       p.cod_enabled AS p_cod_enabled,
+       ${hasColorsSelect} AS p_has_colors,
+       ${codEnabledSelect} AS p_cod_enabled,
        cat.name AS category_name,
        cat.slug AS category_slug,
        pv.id AS v_id,
@@ -281,21 +310,11 @@ async function readCart(
        pc.hex AS c_hex,
        pc.sku AS c_sku,
        pc.stock AS c_stock,
-       pc.reserved_stock AS c_reserved_stock,
+       ${colorReservedExpr} AS c_reserved_stock,
        pc.price_override AS c_price_override,
        pc.is_active AS c_is_active,
-       (
-         SELECT COALESCE(SUM(sr.quantity), 0)
-         FROM stock_reservations sr
-         WHERE sr.variant_id = pv.id AND sr.status = 'active' AND sr.expires_at > NOW()
-       ) AS v_reserved_stock,
-       (
-         SELECT pi.storage_path
-         FROM product_images pi
-         WHERE pi.product_id = p.id AND (pi.color_id = ci.color_id OR (ci.color_id IS NULL AND pi.color_id IS NULL))
-         ORDER BY pi.sort_order ASC, pi.created_at ASC
-         LIMIT 1
-       ) AS color_image,
+       ${variantReservedExpr} AS v_reserved_stock,
+       ${colorImageExpr} AS color_image,
        (
          SELECT pi.storage_path
          FROM product_images pi
@@ -507,11 +526,24 @@ async function addSingleCartItemInternal(
   let effectiveStock = 0;
   let resolvedColorId = cleanColorId;
 
+  const schemaCaps = await getSchemaCapabilities();
+
   // 2. Validate Variant if provided
   let variantRecord: any = null;
   if (cleanVariantId) {
+    const variantSelectCols = [
+      "id",
+      "product_id",
+      ...(schemaCaps.variantsHasColorId ? ["color_id"] : []),
+      ...(schemaCaps.variantsHasSizeName ? ["size_name"] : []),
+      "name",
+      "sku",
+      "price",
+      "stock_quantity",
+      "is_active",
+    ];
     const [variantRows]: any = await conn.execute(
-      "SELECT id, product_id, color_id, size_name, name, sku, price, stock_quantity, is_active FROM product_variants WHERE id = ? LIMIT 1",
+      `SELECT ${variantSelectCols.join(", ")} FROM product_variants WHERE id = ? LIMIT 1`,
       [cleanVariantId]
     );
 
@@ -560,13 +592,16 @@ async function addSingleCartItemInternal(
 
   // 4. Resolve effective stock authoritatively
   if (variantRecord) {
-    const [resRows]: any = await conn.execute(
-      `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
-       FROM stock_reservations
-       WHERE variant_id = ? AND status = 'active' AND expires_at > NOW()`,
-      [variantRecord.id]
-    );
-    const reservedQty = Number(resRows?.[0]?.reserved_qty || 0);
+    let reservedQty = 0;
+    if (schemaCaps.stockReservationsHasVariantId) {
+      const [resRows]: any = await conn.execute(
+        `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+         FROM stock_reservations
+         WHERE variant_id = ? AND status = 'active' AND expires_at > NOW()`,
+        [variantRecord.id]
+      );
+      reservedQty = Number(resRows?.[0]?.reserved_qty || 0);
+    }
     effectiveStock = resolveAuthoritativeEffectiveStock({
       hasVariant: true,
       variantStock: variantRecord.stock_quantity,
@@ -656,6 +691,7 @@ export async function addCartItemsBatch(
   }
 
   const cart = await getOrCreateActiveCartForUser(cleanUserId);
+  await getSchemaCapabilities();
 
   return withTransaction(async (conn) => {
     await conn.execute("SELECT id FROM carts WHERE id = ? FOR UPDATE", [cart.id]);
@@ -693,6 +729,15 @@ export async function updateCartItemQuantity(
     throw new CartValidationError("Maximum quantity allowed per item is 10", 400);
   }
 
+  const schemaCaps = await getSchemaCapabilities();
+  const variantReservedSubquery = schemaCaps.stockReservationsHasVariantId
+    ? `(
+         SELECT COALESCE(SUM(sr.quantity), 0)
+         FROM stock_reservations sr
+         WHERE sr.variant_id = pv.id AND sr.status = 'active' AND sr.expires_at > NOW()
+       )`
+    : "0";
+
   // 1. Locate item with cart ownership and current product/variant/color stock
   const rows = await query<any[]>(
     `SELECT
@@ -708,11 +753,7 @@ export async function updateCartItemQuantity(
        pv.name AS variant_name,
        pv.is_active AS variant_is_active,
        pv.stock_quantity AS variant_stock_quantity,
-       (
-         SELECT COALESCE(SUM(sr.quantity), 0)
-         FROM stock_reservations sr
-         WHERE sr.variant_id = pv.id AND sr.status = 'active' AND sr.expires_at > NOW()
-       ) AS variant_reserved_stock,
+       ${variantReservedSubquery} AS variant_reserved_stock,
        pc.name AS color_name,
        pc.stock AS color_stock,
        pc.reserved_stock AS color_reserved_stock,

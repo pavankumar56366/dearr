@@ -1,5 +1,6 @@
 import "server-only";
 import { query } from "./db";
+import { getSchemaCapabilities } from "./schema-compat";
 
 export class AuthoritativeResolverError extends Error {
   statusCode: number;
@@ -114,10 +115,22 @@ export async function resolveAuthoritativeItemFromDb(
     throw new AuthoritativeResolverError("Product ID is required", 400);
   }
 
+  const schemaCaps = await getSchemaCapabilities();
+
   // 1. Fetch Product
   const productLock = input.forUpdate ? " FOR UPDATE" : "";
+  const productSelectCols = [
+    "id",
+    "name",
+    "price",
+    "stock_quantity",
+    "is_active",
+    schemaCaps.productsHasHasColors ? "has_colors" : "0 AS has_colors",
+    schemaCaps.productsHasCodEnabled ? "cod_enabled" : "1 AS cod_enabled",
+    "category_id",
+  ];
   const [productRows]: any = await conn.execute(
-    `SELECT id, name, price, stock_quantity, is_active, has_colors, cod_enabled, category_id
+    `SELECT ${productSelectCols.join(", ")}
      FROM products WHERE id = ? LIMIT 1${productLock}`,
     [cleanProductId]
   );
@@ -142,8 +155,19 @@ export async function resolveAuthoritativeItemFromDb(
   // 2. Fetch Variant if specified
   if (cleanVariantId) {
     const variantLock = input.forUpdate ? " FOR UPDATE" : "";
+    const variantSelectCols = [
+      "id",
+      "product_id",
+      ...(schemaCaps.variantsHasColorId ? ["color_id"] : []),
+      ...(schemaCaps.variantsHasSizeName ? ["size_name"] : []),
+      "name",
+      "sku",
+      "price",
+      "stock_quantity",
+      "is_active",
+    ];
     const [variantRows]: any = await conn.execute(
-      `SELECT id, product_id, color_id, size_name, name, sku, price, stock_quantity, is_active
+      `SELECT ${variantSelectCols.join(", ")}
        FROM product_variants WHERE id = ? LIMIT 1${variantLock}`,
       [cleanVariantId]
     );
@@ -218,7 +242,7 @@ export async function resolveAuthoritativeItemFromDb(
 
   // 5. Resolve Variant Active Reservations
   let variantReservedStock = 0;
-  if (variantRecord) {
+  if (variantRecord && schemaCaps.stockReservationsHasVariantId) {
     const excludeClause = input.excludeAttemptId ? " AND attempt_id != ?" : "";
     const excludeParams = input.excludeAttemptId ? [variantRecord.id, input.excludeAttemptId] : [variantRecord.id];
     const [resRows]: any = await conn.execute(

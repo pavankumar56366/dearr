@@ -16,6 +16,7 @@ import {
   resolveAuthoritativeUnitPrice,
   resolveAuthoritativeEffectiveStock,
 } from "./variant-resolver";
+import { getSchemaCapabilities } from "./schema-compat";
 
 import { recordInternalEvent } from "./events";
 import { dispatchEmailOutboxJob, queueEmailOutboxJob } from "./email";
@@ -189,6 +190,7 @@ export async function createCheckoutAttemptFromCart(
 ): Promise<CheckoutAttemptRecord> {
   const cleanUserId = validateId(userId, "User ID");
   const validatedAddress = validateShippingAddress(shippingInput);
+  await getSchemaCapabilities();
 
   const attemptRecord = await withTransaction(async (conn) => {
     // 1. Fetch active cart

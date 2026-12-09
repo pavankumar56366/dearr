@@ -4,6 +4,7 @@ import { query, withTransaction } from "./db";
 import { PoolConnection } from "mysql2/promise";
 import { recordProductPriceChange } from "./price-history";
 import { normalizeCategorySlug } from "../category-slugs";
+import { getSchemaCapabilities } from "./schema-compat";
 
 export interface ProductImage {
   id: string;
@@ -936,6 +937,7 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
 
   const isFeatured = Boolean(input.isFeatured);
   const isActive = input.isActive !== undefined ? Boolean(input.isActive) : true;
+  const schemaCaps = await getSchemaCapabilities();
 
   await withTransaction(async (conn: PoolConnection) => {
     // Check slug uniqueness
@@ -963,19 +965,29 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
 
     const hasColors = Boolean(input.hasColors);
     const codEnabled = input.codEnabled !== undefined ? Boolean(input.codEnabled) : true;
-    const codFee = input.codFee !== undefined && input.codFee !== null ? Number(input.codFee) : null;
-    const dispatchLeadDays = input.dispatchLeadDays !== undefined ? Number(input.dispatchLeadDays) : 2;
+    const codFee =
+      input.codFee !== undefined && input.codFee !== null && Number.isFinite(Number(input.codFee))
+        ? Number(input.codFee)
+        : null;
+    const rawLeadDays = Number(input.dispatchLeadDays);
+    const dispatchLeadDays =
+      input.dispatchLeadDays !== undefined && Number.isFinite(rawLeadDays) ? rawLeadDays : 2;
     const dispatchTimelineText = input.dispatchTimelineText?.trim() || null;
 
-    // Insert Product row
-    const insertProductSql = `
-      INSERT INTO products (
-        id, category_id, name, slug, description, price, compare_at_price,
-        stock_quantity, is_featured, is_active, has_colors, cod_enabled,
-        cod_fee, dispatch_lead_days, dispatch_timeline_text
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `;
-    await conn.execute(insertProductSql, [
+    // Insert Product row dynamically based on detected DB columns
+    const insertCols = [
+      "id",
+      "category_id",
+      "name",
+      "slug",
+      "description",
+      "price",
+      "compare_at_price",
+      "stock_quantity",
+      "is_featured",
+      "is_active",
+    ];
+    const insertVals: any[] = [
       id,
       categoryId,
       name,
@@ -986,12 +998,32 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
       stockQuantity,
       isFeatured ? 1 : 0,
       isActive ? 1 : 0,
-      hasColors ? 1 : 0,
-      codEnabled ? 1 : 0,
-      codFee,
-      dispatchLeadDays,
-      dispatchTimelineText,
-    ]);
+    ];
+
+    if (schemaCaps.productsHasHasColors) {
+      insertCols.push("has_colors");
+      insertVals.push(hasColors ? 1 : 0);
+    }
+    if (schemaCaps.productsHasCodEnabled) {
+      insertCols.push("cod_enabled");
+      insertVals.push(codEnabled ? 1 : 0);
+    }
+    if (schemaCaps.productsHasCodFee) {
+      insertCols.push("cod_fee");
+      insertVals.push(codFee);
+    }
+    if (schemaCaps.productsHasDispatchLeadDays) {
+      insertCols.push("dispatch_lead_days");
+      insertVals.push(dispatchLeadDays);
+    }
+    if (schemaCaps.productsHasDispatchTimelineText) {
+      insertCols.push("dispatch_timeline_text");
+      insertVals.push(dispatchTimelineText);
+    }
+
+    const placeholders = insertCols.map(() => "?").join(", ");
+    const insertProductSql = `INSERT INTO products (${insertCols.join(", ")}) VALUES (${placeholders})`;
+    await conn.execute(insertProductSql, insertVals);
 
     // Insert Colors if provided and hasColors is enabled
     const validColorIds = new Set<string>();
@@ -1067,10 +1099,17 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
         const imgId = img.id?.trim() || crypto.randomUUID();
         const colorId = img.colorId?.trim() || null;
         const sortOrder = img.sortOrder !== undefined ? img.sortOrder : i;
-        await conn.execute(
-          "INSERT INTO product_images (id, product_id, color_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
-          [imgId, id, colorId, img.storagePath.trim(), img.altText?.trim() || null, sortOrder]
-        );
+        if (schemaCaps.productImagesHasColorId) {
+          await conn.execute(
+            "INSERT INTO product_images (id, product_id, color_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+            [imgId, id, colorId, img.storagePath.trim(), img.altText?.trim() || null, sortOrder]
+          );
+        } else {
+          await conn.execute(
+            "INSERT INTO product_images (id, product_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, ?)",
+            [imgId, id, img.storagePath.trim(), img.altText?.trim() || null, sortOrder]
+          );
+        }
       }
     }
 
@@ -1177,9 +1216,21 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
         }
 
         const varId = cleanVarId || crypto.randomUUID();
+        const varCols = ["id", "product_id"];
+        const varVals: any[] = [varId, id];
+        if (schemaCaps.variantsHasColorId) {
+          varCols.push("color_id");
+          varVals.push(colorId);
+        }
+        if (schemaCaps.variantsHasSizeName) {
+          varCols.push("size_name");
+          varVals.push(sizeName);
+        }
+        varCols.push("name", "sku", "price", "stock_quantity", "is_active");
+        varVals.push(v.name.trim(), sku, vPrice, vStock, v.isActive !== false ? 1 : 0);
         await conn.execute(
-          "INSERT INTO product_variants (id, product_id, color_id, size_name, name, sku, price, stock_quantity, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          [varId, id, colorId, sizeName, v.name.trim(), sku, vPrice, vStock, v.isActive !== false ? 1 : 0]
+          `INSERT INTO product_variants (${varCols.join(", ")}) VALUES (${varCols.map(() => "?").join(", ")})`,
+          varVals
         );
       }
     }
@@ -1202,6 +1253,8 @@ export async function updateProduct(
 ): Promise<Product | null> {
   const cleanId = id?.trim();
   if (!cleanId) return null;
+
+  const schemaCaps = await getSchemaCapabilities();
 
   const exists = await withTransaction(async (conn: PoolConnection) => {
     // Verify product exists
@@ -1320,28 +1373,32 @@ export async function updateProduct(
     }
 
     // Has Colors toggle
-    if (input.hasColors !== undefined) {
+    if (input.hasColors !== undefined && schemaCaps.productsHasHasColors) {
       fields.push("has_colors = ?");
       values.push(input.hasColors ? 1 : 0);
     }
 
     // COD Enabled toggle
-    if (input.codEnabled !== undefined) {
+    if (input.codEnabled !== undefined && schemaCaps.productsHasCodEnabled) {
       fields.push("cod_enabled = ?");
       values.push(input.codEnabled ? 1 : 0);
     }
 
-    if (input.codFee !== undefined) {
+    if (input.codFee !== undefined && schemaCaps.productsHasCodFee) {
+      const parsedFee = input.codFee !== null && Number.isFinite(Number(input.codFee)) ? Number(input.codFee) : null;
       fields.push("cod_fee = ?");
-      values.push(input.codFee !== null ? Number(input.codFee) : null);
+      values.push(parsedFee);
     }
 
-    if (input.dispatchLeadDays !== undefined) {
-      fields.push("dispatch_lead_days = ?");
-      values.push(Number(input.dispatchLeadDays));
+    if (input.dispatchLeadDays !== undefined && schemaCaps.productsHasDispatchLeadDays) {
+      const parsedDays = Number(input.dispatchLeadDays);
+      if (Number.isFinite(parsedDays)) {
+        fields.push("dispatch_lead_days = ?");
+        values.push(parsedDays);
+      }
     }
 
-    if (input.dispatchTimelineText !== undefined) {
+    if (input.dispatchTimelineText !== undefined && schemaCaps.productsHasDispatchTimelineText) {
       fields.push("dispatch_timeline_text = ?");
       values.push(input.dispatchTimelineText?.trim() || null);
     }
@@ -1382,14 +1439,18 @@ export async function updateProduct(
             "SELECT id FROM cart_items WHERE color_id = ? LIMIT 1",
             [oldId]
           );
-          const [variantRefs]: any = await conn.execute(
-            "SELECT id FROM product_variants WHERE color_id = ? LIMIT 1",
-            [oldId]
-          );
-          const [resRefs]: any = await conn.execute(
-            "SELECT id FROM stock_reservations WHERE color_id = ? LIMIT 1",
-            [oldId]
-          );
+          const [variantRefs]: any = schemaCaps.variantsHasColorId
+            ? await conn.execute(
+                "SELECT id FROM product_variants WHERE color_id = ? LIMIT 1",
+                [oldId]
+              )
+            : [[]];
+          const [resRefs]: any = schemaCaps.stockReservationsHasColorId
+            ? await conn.execute(
+                "SELECT id FROM stock_reservations WHERE color_id = ? LIMIT 1",
+                [oldId]
+              )
+            : [[]];
           if (orderRefs.length > 0 || cartRefs.length > 0 || variantRefs.length > 0 || resRefs.length > 0) {
             // Soft-deactivate to preserve historical integrity and dependent variants
             await conn.execute(
@@ -1503,10 +1564,17 @@ export async function updateProduct(
         const imgId = img.id?.trim() || crypto.randomUUID();
         const colorId = img.colorId?.trim() || null;
         const sortOrder = img.sortOrder !== undefined ? img.sortOrder : i;
-        await conn.execute(
-          "INSERT INTO product_images (id, product_id, color_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
-          [imgId, cleanId, colorId, img.storagePath.trim(), img.altText?.trim() || null, sortOrder]
-        );
+        if (schemaCaps.productImagesHasColorId) {
+          await conn.execute(
+            "INSERT INTO product_images (id, product_id, color_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+            [imgId, cleanId, colorId, img.storagePath.trim(), img.altText?.trim() || null, sortOrder]
+          );
+        } else {
+          await conn.execute(
+            "INSERT INTO product_images (id, product_id, storage_path, alt_text, sort_order) VALUES (?, ?, ?, ?, ?)",
+            [imgId, cleanId, img.storagePath.trim(), img.altText?.trim() || null, sortOrder]
+          );
+        }
       }
     }
 
@@ -1569,10 +1637,12 @@ export async function updateProduct(
             "SELECT id FROM cart_items WHERE variant_id = ? LIMIT 1",
             [oldId]
           );
-          const [resRefs]: any = await conn.execute(
-            "SELECT id FROM stock_reservations WHERE variant_id = ? LIMIT 1",
-            [oldId]
-          );
+          const [resRefs]: any = schemaCaps.stockReservationsHasVariantId
+            ? await conn.execute(
+                "SELECT id FROM stock_reservations WHERE variant_id = ? LIMIT 1",
+                [oldId]
+              )
+            : [[]];
           const hasReservationRefs = resRefs.length > 0;
 
           if (orderRefs.length > 0 || cartRefs.length > 0 || hasReservationRefs) {
@@ -1666,19 +1736,39 @@ export async function updateProduct(
         }
 
         if (cleanVarId && existingVariantIds.has(cleanVarId)) {
+          const updateSets: string[] = [];
+          const updateVals: any[] = [];
+          if (schemaCaps.variantsHasColorId) {
+            updateSets.push("color_id = ?");
+            updateVals.push(colorId);
+          }
+          if (schemaCaps.variantsHasSizeName) {
+            updateSets.push("size_name = ?");
+            updateVals.push(sizeName);
+          }
+          updateSets.push("name = ?", "sku = ?", "price = ?", "stock_quantity = ?", "is_active = ?", "updated_at = NOW()");
+          updateVals.push(v.name.trim(), sku, vPrice, vStock, v.isActive !== false ? 1 : 0, cleanVarId);
           await conn.execute(
-            `UPDATE product_variants
-             SET color_id = ?, size_name = ?, name = ?, sku = ?, price = ?, stock_quantity = ?, is_active = ?, updated_at = NOW()
-             WHERE id = ?`,
-            [colorId, sizeName, v.name.trim(), sku, vPrice, vStock, v.isActive !== false ? 1 : 0, cleanVarId]
+            `UPDATE product_variants SET ${updateSets.join(", ")} WHERE id = ?`,
+            updateVals
           );
         } else {
           const varId = cleanVarId || crypto.randomUUID();
+          const insertCols = ["id", "product_id"];
+          const insertVals: any[] = [varId, cleanId];
+          if (schemaCaps.variantsHasColorId) {
+            insertCols.push("color_id");
+            insertVals.push(colorId);
+          }
+          if (schemaCaps.variantsHasSizeName) {
+            insertCols.push("size_name");
+            insertVals.push(sizeName);
+          }
+          insertCols.push("name", "sku", "price", "stock_quantity", "is_active");
+          insertVals.push(v.name.trim(), sku, vPrice, vStock, v.isActive !== false ? 1 : 0);
           await conn.execute(
-            `INSERT INTO product_variants (
-              id, product_id, color_id, size_name, name, sku, price, stock_quantity, is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-            [varId, cleanId, colorId, sizeName, v.name.trim(), sku, vPrice, vStock, v.isActive !== false ? 1 : 0]
+            `INSERT INTO product_variants (${insertCols.join(", ")}, created_at, updated_at) VALUES (${insertCols.map(() => "?").join(", ")}, NOW(), NOW())`,
+            insertVals
           );
         }
       }
@@ -1801,3 +1891,53 @@ export {
   AuthoritativeResolverError,
   type AuthoritativeItemResolution,
 } from "./variant-resolver";
+
+function parseOptionalNullableNumber(raw: unknown): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseOptionalPositiveNumber(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/**
+ * Normalizes camelCase / snake_case admin product create or patch payloads
+ * without introducing NaN values on optional numeric fields.
+ */
+export function parseAdminProductMutationBody(
+  body: Record<string, any>
+): Omit<UpdateProductInput, never> {
+  return {
+    categoryId: body.categoryId !== undefined ? body.categoryId : body.category_id,
+    name: body.name,
+    slug: body.slug,
+    description: body.description,
+    price: body.price,
+    compareAtPrice:
+      body.compareAtPrice !== undefined ? body.compareAtPrice : body.compare_at_price,
+    stockQuantity:
+      body.stockQuantity !== undefined ? body.stockQuantity : body.stock_quantity,
+    isFeatured: body.isFeatured !== undefined ? body.isFeatured : body.is_featured,
+    isActive: body.isActive !== undefined ? body.isActive : body.is_active,
+    hasColors: body.hasColors !== undefined ? body.hasColors : body.has_colors,
+    codEnabled: body.codEnabled !== undefined ? body.codEnabled : body.cod_enabled,
+    codFee: parseOptionalNullableNumber(
+      body.codFee !== undefined ? body.codFee : body.cod_fee
+    ),
+    dispatchLeadDays: parseOptionalPositiveNumber(
+      body.dispatchLeadDays !== undefined ? body.dispatchLeadDays : body.dispatch_lead_days
+    ),
+    dispatchTimelineText:
+      body.dispatchTimelineText !== undefined
+        ? body.dispatchTimelineText
+        : body.dispatch_timeline_text,
+    images: body.images,
+    variants: body.variants,
+    colors: body.colors,
+  };
+}
