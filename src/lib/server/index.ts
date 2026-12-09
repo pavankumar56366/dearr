@@ -262,10 +262,24 @@ export {
 
 export {
   listAdminReviews,
+  listPublicHomepageReviews,
+  listPublicHomepageShowcase,
   getAdminReviewById,
   updateAdminReview,
+  updateHomepageReviewsSelection,
   type ReviewListFilters,
 } from "./review";
+
+export {
+  listAdminMarketingReviews,
+  listPublicHomepageMarketingReviews,
+  getAdminMarketingReviewById,
+  createAdminMarketingReview,
+  updateAdminMarketingReview,
+  deleteAdminMarketingReview,
+  MarketingReviewValidationError,
+  type MarketingReviewListFilters,
+} from "./marketing-review";
 
 export {
   getStoreSettings,

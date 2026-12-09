@@ -1,14 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
   AdminReview,
   ReviewStatus,
 } from "@/lib/admin-reviews";
-import { getAllAdminProducts } from "@/lib/admin-catalog";
-import { getAllAdminCustomers } from "@/lib/admin-customers";
+import { isUploadPath } from "@/lib/product-image";
 import {
   ArrowLeftIcon,
   CheckCircleIcon,
@@ -49,6 +48,8 @@ export function AdminReviewDetails({
   // Edit Admin Note modal state
   const [showEditNoteModal, setShowEditNoteModal] = useState(false);
   const [adminNoteInput, setAdminNoteInput] = useState("");
+  const [isUpdatingHomepage, setIsUpdatingHomepage] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -82,19 +83,86 @@ export function AdminReviewDetails({
     };
   }, [reviewId]);
 
-  // Product validation
-  const matchedProduct = useMemo(() => {
-    if (!review) return null;
-    const prods = getAllAdminProducts();
-    return prods.find((p) => p.slug === review.productSlug) ?? null;
-  }, [review]);
+  // Product and customer association checks derived strictly from live database join flags
+  const matchedProduct = Boolean(review?.productExists && review?.productSlug);
+  const matchedCustomer = Boolean(review?.customerExists && review?.customerId);
 
-  // Customer validation
-  const matchedCustomer = useMemo(() => {
-    if (!review) return null;
-    const custs = getAllAdminCustomers();
-    return custs.find((c) => c.id === review.customerId) ?? null;
-  }, [review]);
+  const handleToggleHomepage = async () => {
+    if (!review) return;
+    try {
+      setIsUpdatingHomepage(true);
+      const nextVal = !review.showOnHomepage;
+      const res = await fetch(`/api/admin/reviews/${review.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ showOnHomepage: nextVal }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data?.review) {
+        setReview(data.review);
+        showToast(nextVal ? "Selected for Homepage Showcase" : "Removed from Homepage Showcase");
+      } else {
+        showToast(data?.error || "Failed to update homepage selection");
+      }
+    } catch {
+      showToast("Failed to update homepage selection");
+    } finally {
+      setIsUpdatingHomepage(false);
+    }
+  };
+
+  const handleUploadCustomerAvatar = async (file?: File | null) => {
+    if (!review || !file) return;
+    try {
+      setIsUploadingAvatar(true);
+      const formData = new FormData();
+      formData.append("file", file);
+      const uploadRes = await fetch("/api/admin/products/images", {
+        method: "POST",
+        body: formData,
+      });
+      const uploadData = await uploadRes.json().catch(() => null);
+      if (!uploadRes.ok || !uploadData?.ok || !uploadData?.image?.url) {
+        throw new Error(uploadData?.error || "Failed to upload avatar");
+      }
+
+      const patchRes = await fetch(`/api/admin/reviews/${review.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerAvatarUrl: uploadData.image.url }),
+      });
+      const patchData = await patchRes.json().catch(() => null);
+      if (patchRes.ok && patchData?.ok && patchData?.review) {
+        setReview(patchData.review);
+        showToast("Customer profile image updated");
+      } else {
+        showToast(patchData?.error || "Failed to save customer photo");
+      }
+    } catch (err: any) {
+      showToast(err?.message || "Failed to upload customer image");
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleClearCustomerAvatar = async () => {
+    if (!review) return;
+    try {
+      setIsUploadingAvatar(true);
+      const patchRes = await fetch(`/api/admin/reviews/${review.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerAvatarUrl: null }),
+      });
+      const patchData = await patchRes.json().catch(() => null);
+      if (patchRes.ok && patchData?.ok && patchData?.review) {
+        setReview(patchData.review);
+        showToast("Customer avatar reset to initials");
+      }
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
 
   const handleOpenModeration = (st: ReviewStatus) => {
     setTargetStatus(st);
@@ -214,7 +282,20 @@ export function AdminReviewDetails({
         </Link>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isUpdatingHomepage}
+            onClick={() => void handleToggleHomepage()}
+            className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+              review.showOnHomepage
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                : "bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50"
+            }`}
+          >
+            {review.showOnHomepage ? "Featured on Homepage" : "Add to Homepage"}
+          </button>
+
           {review.status !== "approved" && (
             <button
               type="button"
@@ -354,6 +435,7 @@ export function AdminReviewDetails({
                   src={review.productImage}
                   alt={review.productName}
                   fill
+                  unoptimized={isUploadPath(review.productImage)}
                   className="object-cover"
                   sizes="56px"
                 />
@@ -377,15 +459,27 @@ export function AdminReviewDetails({
             </div>
           </div>
 
-          <div className="pt-2 border-t border-neutral-100 flex items-center gap-3 text-xs">
+          <div className="pt-2 border-t border-neutral-100 flex flex-wrap items-center gap-4 text-xs">
             {matchedProduct ? (
-              <Link
-                href={`/admin/products/${review.productSlug}/edit`}
-                className="font-bold text-primary-dark hover:underline flex items-center gap-1"
-              >
-                <span>Edit Product Specs</span>
-                <ExternalLinkIcon size={12} />
-              </Link>
+              <>
+                <Link
+                  href={`/admin/products/${review.productSlug}/edit`}
+                  className="font-bold text-primary-dark hover:underline flex items-center gap-1"
+                >
+                  <span>Edit Product Specs</span>
+                  <ExternalLinkIcon size={12} />
+                </Link>
+                {review.productAvailable && (
+                  <Link
+                    href={`/product/${review.productSlug}`}
+                    target="_blank"
+                    className="font-semibold text-neutral-600 hover:text-neutral-900 hover:underline flex items-center gap-1"
+                  >
+                    <span>View Live Product</span>
+                    <ExternalLinkIcon size={12} />
+                  </Link>
+                )}
+              </>
             ) : (
               <span className="text-neutral-400 italic">
                 Product unavailable in active catalog
@@ -404,17 +498,57 @@ export function AdminReviewDetails({
           </div>
 
           <div className="space-y-1.5 text-xs">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-neutral-900 text-white font-bold text-xs flex items-center justify-center">
-                {review.customerName.charAt(0).toUpperCase()}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative w-10 h-10 rounded-full overflow-hidden bg-neutral-900 text-white font-bold text-xs flex items-center justify-center shrink-0 border border-neutral-200">
+                  {review.customerAvatarUrl ? (
+                    <Image
+                      src={review.customerAvatarUrl}
+                      alt={review.customerName}
+                      fill
+                      unoptimized={isUploadPath(review.customerAvatarUrl)}
+                      sizes="40px"
+                      className="object-cover"
+                    />
+                  ) : (
+                    <span>{review.customerName.charAt(0).toUpperCase()}</span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <span className="font-bold text-sm text-neutral-900 block truncate">
+                    {review.customerName}
+                  </span>
+                  <span className="font-mono text-[11px] text-neutral-400 block truncate">
+                    {review.customerId || "Guest / unlinked account"}
+                  </span>
+                </div>
               </div>
-              <div>
-                <span className="font-bold text-sm text-neutral-900 block">
-                  {review.customerName}
-                </span>
-                <span className="font-mono text-[11px] text-neutral-400">
-                  {review.customerId}
-                </span>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <label className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-[11px] font-bold text-neutral-700 cursor-pointer">
+                  {isUploadingAvatar ? "Uploading..." : "Upload Photo"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={isUploadingAvatar}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      void handleUploadCustomerAvatar(f);
+                    }}
+                  />
+                </label>
+                {review.customerAvatarUrl && (
+                  <button
+                    type="button"
+                    disabled={isUploadingAvatar}
+                    onClick={() => void handleClearCustomerAvatar()}
+                    className="text-[11px] font-semibold text-neutral-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
               </div>
             </div>
 
@@ -519,7 +653,7 @@ export function AdminReviewDetails({
 
             {targetStatus === "approved" && (
               <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs">
-                Approving this review will make it eligible for future storefront display once the real review backend is connected.
+                Approving enables this review for public display when selected in the Homepage Showcase.
               </div>
             )}
 

@@ -2,12 +2,11 @@ import type { Metadata } from "next";
 import { CategoryRail } from "@/components/customer/home/AutoRail";
 import Image from "next/image";
 import Link from "next/link";
-import { Footer, ProductCard } from "@/components/customer/home";
+import { Footer, OurClientsSaySection, ProductCard } from "@/components/customer/home";
 import HomeStructuredData from "@/components/customer/home/HomeStructuredData";
 import {
   CollectionHero,
   CollectionOffer,
-  HomeSearch,
   type HomeOffer,
 } from "@/components/customer/home/HomeDiscovery";
 import { getProductPrimaryImage, isUploadPath } from "@/lib/product-image";
@@ -15,6 +14,7 @@ import {
   listCategories,
   listProducts,
   getActiveDiscounts,
+  listPublicHomepageShowcase,
   type Discount,
   type Product,
   type Category,
@@ -79,15 +79,22 @@ function selectOffer(
 }
 
 export default async function HomePage() {
-  const [cats, featured, newest, promotions] = await Promise.allSettled([
+  const [cats, featured, newest, promotions, homepageRevRes] = await Promise.allSettled([
     listCategories({ isActive: true }),
     listProducts({ isActive: true, isFeatured: true, pageSize: 8 }),
     listProducts({ isActive: true, sort: "newest", pageSize: 8 }),
     getActiveDiscounts(),
+    listPublicHomepageShowcase(24),
   ]);
   const categories = cats.status === "fulfilled" ? cats.value : [];
   const picks = featured.status === "fulfilled" ? featured.value.products : [];
   const arrivals = newest.status === "fulfilled" ? newest.value.products : [];
+  const homepageReviews =
+    homepageRevRes.status === "fulfilled" ? homepageRevRes.value : [];
+  const homepageReviewsError = homepageRevRes.status === "rejected";
+  if (homepageRevRes.status === "rejected") {
+    console.error("[Home Page Homepage Reviews Error]", homepageRevRes.reason);
+  }
   const products = [...picks, ...arrivals];
   const rail = picks.length ? picks : arrivals;
   const slides = rail.slice(0, 4).map((p) => ({
@@ -126,9 +133,6 @@ export default async function HomePage() {
     <main id="home-page">
       <div className="mx-auto max-w-6xl space-y-4 px-3 py-3 sm:space-y-6 sm:px-6">
         <h1 className="sr-only">Dearr 3D-printed gifts</h1>
-        <HomeSearch
-          categories={categories.map(({ name, slug }) => ({ name, slug }))}
-        />
         <CollectionHero slides={slides} />
         {failed && (
           <p role="status" className="text-sm">
@@ -190,6 +194,10 @@ export default async function HomePage() {
           </div>
         </section>
       )}
+      <OurClientsSaySection
+        reviews={homepageReviews}
+        hasError={homepageReviewsError}
+      />
       <HomeStructuredData products={products} />
       <Footer />
     </main>

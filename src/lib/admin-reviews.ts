@@ -14,27 +14,97 @@ export type ReviewStatus = "pending" | "approved" | "rejected" | "flagged";
 export interface AdminReview {
   id: string;
   productId: string;
-  productSlug: string;
+  productSlug: string | null;
   productName: string;
-  productImage?: string;
+  productImage?: string | null;
+  productExists?: boolean;
+  productIsActive?: boolean;
+  productAvailable?: boolean;
   customerId: string;
+  customerExists?: boolean;
   customerName: string;
   customerEmail: string;
+  customerAvatarUrl?: string | null;
   rating: number; // 1 to 5
   title: string;
   comment: string;
   status: ReviewStatus;
+  showOnHomepage?: boolean;
+  homepageSortOrder?: number;
   createdAt: string; // ISO string
   updatedAt: string; // ISO string
   adminNote?: string;
   verifiedPurchase: boolean;
 }
 
+export interface HomepageReviewItem {
+  kind: "customer";
+  id: string;
+  productId: string;
+  productSlug: string | null;
+  productName: string;
+  productImage: string | null;
+  productAvailable: boolean;
+  customerName: string;
+  customerAvatarUrl: string | null;
+  rating: number;
+  title: string;
+  comment: string;
+  verifiedPurchase: boolean;
+  homepageSortOrder: number;
+}
+
+export type MarketingReviewStatus = "draft" | "published" | "disabled";
+export type MarketingBadgeLabel = "Promotional" | "Brand Highlight";
+
+export interface AdminMarketingReview {
+  id: string;
+  productId: string;
+  productSlug: string | null;
+  productName: string;
+  productImage?: string | null;
+  productExists?: boolean;
+  productIsActive?: boolean;
+  productAvailable?: boolean;
+  title: string;
+  content: string;
+  badgeLabel: MarketingBadgeLabel;
+  mediaUrl: string | null;
+  status: MarketingReviewStatus;
+  showOnHomepage: boolean;
+  homepageSortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HomepageMarketingItem {
+  kind: "marketing";
+  id: string;
+  productId: string;
+  productSlug: string | null;
+  productName: string;
+  productImage: string | null;
+  productAvailable: boolean;
+  title: string;
+  content: string;
+  badgeLabel: MarketingBadgeLabel;
+  mediaUrl: string | null;
+  homepageSortOrder: number;
+}
+
+export type HomepageShowcaseItem = HomepageReviewItem | HomepageMarketingItem;
+
+export type HomepageSelectionRef = {
+  kind: "customer" | "marketing";
+  id: string;
+};
+
 export interface ReviewMetrics {
   totalReviews: number;
   pendingReviews: number;
   approvedReviews: number;
   flaggedReviews: number;
+  homepageFeaturedReviews: number;
   averageRating: number;
   verifiedPurchases: number;
 }
@@ -396,6 +466,9 @@ export function getReviewMetrics(reviewsList?: AdminReview[]): ReviewMetrics {
   const pendingReviews = reviews.filter((r) => r.status === "pending").length;
   const approvedReviews = reviews.filter((r) => r.status === "approved").length;
   const flaggedReviews = reviews.filter((r) => r.status === "flagged").length;
+  const homepageFeaturedReviews = reviews.filter(
+    (r) => r.status === "approved" && r.showOnHomepage
+  ).length;
   const verifiedPurchases = reviews.filter((r) => r.verifiedPurchase).length;
 
   const totalRatingPoints = reviews.reduce((sum, r) => sum + r.rating, 0);
@@ -409,6 +482,7 @@ export function getReviewMetrics(reviewsList?: AdminReview[]): ReviewMetrics {
     pendingReviews,
     approvedReviews,
     flaggedReviews,
+    homepageFeaturedReviews,
     averageRating,
     verifiedPurchases,
   };

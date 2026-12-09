@@ -16,6 +16,10 @@ export interface SchemaCapabilities {
   ordersHasCodFeeAmount: boolean;
   ordersHasAwbCode: boolean;
   ordersHasStockRestoredAt: boolean;
+  reviewsHasShowOnHomepage: boolean;
+  reviewsHasHomepageSortOrder: boolean;
+  reviewsHasCustomerAvatarUrl: boolean;
+  hasMarketingReviewsTable: boolean;
 }
 
 const ALL_FALSE_CAPABILITIES: SchemaCapabilities = {
@@ -33,6 +37,10 @@ const ALL_FALSE_CAPABILITIES: SchemaCapabilities = {
   ordersHasCodFeeAmount: false,
   ordersHasAwbCode: false,
   ordersHasStockRestoredAt: false,
+  reviewsHasShowOnHomepage: false,
+  reviewsHasHomepageSortOrder: false,
+  reviewsHasCustomerAvatarUrl: false,
+  hasMarketingReviewsTable: false,
 };
 
 let cachedCapabilities: SchemaCapabilities | null = null;
@@ -54,7 +62,7 @@ async function fetchSchemaSnapshot(): Promise<{
          AND table_name IN (
            'products', 'product_colors', 'product_images', 'product_variants',
            'stock_reservations', 'checkout_attempts', 'orders',
-           'order_shipments', 'shipment_tracking_events'
+           'order_shipments', 'shipment_tracking_events', 'reviews', 'marketing_reviews'
          )`
     ),
     query<Array<{ TABLE_NAME?: string; COLUMN_NAME?: string; table_name?: string; column_name?: string }>>(
@@ -63,7 +71,7 @@ async function fetchSchemaSnapshot(): Promise<{
        WHERE table_schema = DATABASE()
          AND table_name IN (
            'products', 'product_images', 'product_variants',
-           'stock_reservations', 'orders', 'order_shipments'
+           'stock_reservations', 'orders', 'order_shipments', 'reviews'
          )`
     ),
   ]);
@@ -110,7 +118,7 @@ async function safeExecuteDdl(sql: string): Promise<void> {
   }
 }
 
-function toCapabilities(columns: Map<string, Set<string>>): SchemaCapabilities {
+function toCapabilities(columns: Map<string, Set<string>>, tables?: Set<string>): SchemaCapabilities {
   return {
     productsHasHasColors: hasCol(columns, "products", "has_colors"),
     productsHasCodEnabled: hasCol(columns, "products", "cod_enabled"),
@@ -126,6 +134,10 @@ function toCapabilities(columns: Map<string, Set<string>>): SchemaCapabilities {
     ordersHasCodFeeAmount: hasCol(columns, "orders", "cod_fee_amount"),
     ordersHasAwbCode: hasCol(columns, "orders", "awb_code"),
     ordersHasStockRestoredAt: hasCol(columns, "orders", "stock_restored_at"),
+    reviewsHasShowOnHomepage: hasCol(columns, "reviews", "show_on_homepage"),
+    reviewsHasHomepageSortOrder: hasCol(columns, "reviews", "homepage_sort_order"),
+    reviewsHasCustomerAvatarUrl: hasCol(columns, "reviews", "customer_avatar_url"),
+    hasMarketingReviewsTable: Boolean(tables?.has("marketing_reviews")),
   };
 }
 
@@ -145,6 +157,10 @@ function allRequiredPresent(caps: SchemaCapabilities, tables: Set<string>): bool
     caps.ordersHasCodFeeAmount &&
     caps.ordersHasAwbCode &&
     caps.ordersHasStockRestoredAt &&
+    caps.reviewsHasShowOnHomepage &&
+    caps.reviewsHasHomepageSortOrder &&
+    caps.reviewsHasCustomerAvatarUrl &&
+    caps.hasMarketingReviewsTable &&
     tables.has("product_colors") &&
     tables.has("stock_reservations") &&
     tables.has("order_shipments") &&
@@ -154,7 +170,7 @@ function allRequiredPresent(caps: SchemaCapabilities, tables: Set<string>): bool
 
 async function runSchemaSync(): Promise<SchemaCapabilities> {
   const initial = await fetchSchemaSnapshot();
-  const initialCaps = toCapabilities(initial.columns);
+  const initialCaps = toCapabilities(initial.columns, initial.tables);
 
   if (allRequiredPresent(initialCaps, initial.tables)) {
     cachedCapabilities = initialCaps;
@@ -336,8 +352,54 @@ async function runSchemaSync(): Promise<SchemaCapabilities> {
     `);
   }
 
+  // Ensure reviews homepage showcase columns (Migration 016)
+  if (initial.tables.has("reviews")) {
+    const reviewAlters: string[] = [];
+    if (!initialCaps.reviewsHasShowOnHomepage) {
+      reviewAlters.push("ADD COLUMN `show_on_homepage` TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`");
+    }
+    if (!initialCaps.reviewsHasHomepageSortOrder) {
+      reviewAlters.push("ADD COLUMN `homepage_sort_order` INT NOT NULL DEFAULT 0 AFTER `show_on_homepage`");
+    }
+    if (!initialCaps.reviewsHasCustomerAvatarUrl) {
+      reviewAlters.push("ADD COLUMN `customer_avatar_url` VARCHAR(500) DEFAULT NULL AFTER `customer_email`");
+    }
+    if (reviewAlters.length > 0) {
+      await safeExecuteDdl(`ALTER TABLE \`reviews\` ${reviewAlters.join(", ")}`);
+    }
+    if (!initialCaps.reviewsHasShowOnHomepage || !initialCaps.reviewsHasHomepageSortOrder) {
+      await safeExecuteDdl(
+        "ALTER TABLE `reviews` ADD KEY `idx_reviews_homepage_display` (`status`, `show_on_homepage`, `homepage_sort_order`)"
+      );
+    }
+  }
+
+  // Ensure marketing_reviews table exists (Migration 017)
+  if (!initial.tables.has("marketing_reviews") && initial.tables.has("products")) {
+    await safeExecuteDdl(`
+      CREATE TABLE IF NOT EXISTS \`marketing_reviews\` (
+        \`id\` CHAR(36) NOT NULL,
+        \`product_id\` CHAR(36) NOT NULL,
+        \`title\` VARCHAR(255) NOT NULL,
+        \`content\` TEXT NOT NULL,
+        \`badge_label\` ENUM('Promotional', 'Brand Highlight') NOT NULL DEFAULT 'Promotional',
+        \`media_url\` VARCHAR(500) DEFAULT NULL,
+        \`status\` ENUM('draft', 'published', 'disabled') NOT NULL DEFAULT 'draft',
+        \`show_on_homepage\` TINYINT(1) NOT NULL DEFAULT 0,
+        \`homepage_sort_order\` INT NOT NULL DEFAULT 0,
+        \`created_by\` CHAR(36) DEFAULT NULL,
+        \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (\`id\`),
+        KEY \`idx_marketing_reviews_product_id\` (\`product_id\`),
+        KEY \`idx_marketing_reviews_homepage\` (\`status\`, \`show_on_homepage\`, \`homepage_sort_order\`),
+        KEY \`idx_marketing_reviews_created_by\` (\`created_by\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  }
+
   const finalSnapshot = await fetchSchemaSnapshot();
-  const finalCaps = toCapabilities(finalSnapshot.columns);
+  const finalCaps = toCapabilities(finalSnapshot.columns, finalSnapshot.tables);
   cachedCapabilities = finalCaps;
   return finalCaps;
 }
