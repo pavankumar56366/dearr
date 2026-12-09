@@ -80,6 +80,7 @@ export {
   updateProduct,
   deactivateProduct,
   findTrendingProducts,
+  parseAdminProductMutationBody,
   type Product,
   type ProductImage,
   type ProductVariant,

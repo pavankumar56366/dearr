@@ -6,6 +6,7 @@ import {
   findProductBySlug,
   updateProduct,
   deactivateProduct,
+  parseAdminProductMutationBody,
   ProductValidationError,
   assertSafeOrigin,
   jsonPrivate,
@@ -103,25 +104,7 @@ export async function PATCH(
       }
     }
 
-    const updated = await updateProduct(targetId, {
-      categoryId: body.categoryId !== undefined ? body.categoryId : body.category_id,
-      name: body.name,
-      slug: body.slug,
-      description: body.description,
-      price: body.price,
-      compareAtPrice: body.compareAtPrice !== undefined ? body.compareAtPrice : body.compare_at_price,
-      stockQuantity: body.stockQuantity !== undefined ? body.stockQuantity : body.stock_quantity,
-      isFeatured: body.isFeatured !== undefined ? body.isFeatured : body.is_featured,
-      isActive: body.isActive !== undefined ? body.isActive : body.is_active,
-      hasColors: body.hasColors !== undefined ? body.hasColors : body.has_colors,
-      codEnabled: body.codEnabled !== undefined ? body.codEnabled : body.cod_enabled,
-      codFee: body.codFee !== undefined ? (body.codFee === null || body.codFee === "" ? null : Number(body.codFee)) : (body.cod_fee !== undefined ? (body.cod_fee === null || body.cod_fee === "" ? null : Number(body.cod_fee)) : undefined),
-      dispatchLeadDays: body.dispatchLeadDays !== undefined ? Number(body.dispatchLeadDays) : (body.dispatch_lead_days !== undefined ? Number(body.dispatch_lead_days) : undefined),
-      dispatchTimelineText: body.dispatchTimelineText !== undefined ? body.dispatchTimelineText : body.dispatch_timeline_text,
-      images: body.images,
-      variants: body.variants,
-      colors: body.colors,
-    });
+    const updated = await updateProduct(targetId, parseAdminProductMutationBody(body));
 
     if (!updated) {
       return NextResponse.json(
