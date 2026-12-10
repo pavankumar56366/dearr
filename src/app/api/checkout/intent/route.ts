@@ -1,5 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireUser, handleAuthError, assertSafeOrigin, jsonPrivate } from "@/lib/server";
+import { NextRequest } from "next/server";
+import {
+  requireUser,
+  handleAuthError,
+  assertSafeOrigin,
+  jsonPrivate,
+  checkRateLimit,
+} from "@/lib/server";
 import {
   createBuyNowCheckoutAttempt,
   getCheckoutAttemptById,
@@ -27,18 +33,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const defaultAddress = {
-      shippingFullName: user.fullName && user.fullName.trim().length >= 2 ? user.fullName : "Customer",
-      shippingPhone: user.phone && /^[6-9]\d{9}$/.test(user.phone) ? user.phone : "9876543210",
-      shippingAddressLine1: "123 High Street",
-      shippingAddressLine2: null,
-      shippingCity: "Bengaluru",
-      shippingState: "Karnataka",
-      shippingPostalCode: "560001",
-      shippingCountry: "India",
-    };
+    const rateLimit = await checkRateLimit(`checkout_intent:${user.id}`, 20, 60);
+    if (!rateLimit.allowed) {
+      return jsonPrivate(
+        {
+          ok: false,
+          error: `Too many checkout attempts. Please wait ${rateLimit.retryAfterSeconds}s before trying again.`,
+        },
+        { status: 429 }
+      );
+    }
 
-    const attempt = await createBuyNowCheckoutAttempt(user.id, defaultAddress, body.items);
+    const attempt = await createBuyNowCheckoutAttempt(user.id, null, body.items);
 
     return jsonPrivate(
       {

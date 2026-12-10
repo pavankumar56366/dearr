@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser, handleAuthError, assertSafeOrigin, withPrivateCacheHeaders } from "@/lib/server";
+import {
+  requireUser,
+  handleAuthError,
+  assertSafeOrigin,
+  withPrivateCacheHeaders,
+  checkRateLimit,
+} from "@/lib/server";
 import { query } from "@/lib/server/db";
 import {
   createOrderFromCart,
@@ -10,6 +16,9 @@ import {
 import {
   createCheckoutAttemptFromCart,
   createBuyNowCheckoutAttempt,
+  repriceAndSyncCheckoutAttempt,
+  evaluateBuyNowOrderPreview,
+  releaseCheckoutAttemptReservations,
   getCheckoutAttemptById,
   CheckoutAttemptError,
 } from "@/lib/server/checkout-attempt";
@@ -92,6 +101,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const orderRateLimit = await checkRateLimit(`order_create:${user.id}`, 20, 60);
+    if (!orderRateLimit.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Too many order requests. Please wait ${orderRateLimit.retryAfterSeconds}s before trying again.`,
+        },
+        { status: 429 }
+      );
+    }
+
     // 2. Cash on Delivery is strictly rejected unless explicitly enabled in trusted server-side store_settings
     // AND all items in the order/cart are COD-eligible.
     if (body.paymentMethod === "cod") {
@@ -103,47 +123,61 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // Check if this is Buy Now vs Cart
-      const isBuyNow = Boolean(body.isBuyNow && Array.isArray(body.items) && body.items.length > 0);
+      // Check if this is Buy Now vs Cart (isolated from active cart!)
+      const isBuyNow = Boolean(body.isBuyNow || body.intentId);
       if (isBuyNow) {
-        let buyNowSubtotal = 0;
-        const codFees: number[] = [];
+        const targetAttemptId = body.intentId || body.attemptId || null;
+        let buyNowItems = Array.isArray(body.items) ? body.items : [];
 
-        // Server-authoritative check for each product in Buy Now items
-        for (const it of body.items) {
-          const pRows = await query<any[]>(
-            "SELECT id, name, price, cod_enabled, cod_fee, is_active FROM products WHERE id = ? LIMIT 1",
-            [it.productId]
-          );
-          if (!pRows || pRows.length === 0) {
+        if (targetAttemptId) {
+          const existingAttempt = await getCheckoutAttemptById(targetAttemptId);
+          if (!existingAttempt || existingAttempt.userId !== user.id) {
             return NextResponse.json(
-              { ok: false, error: "Product not found" },
+              { ok: false, error: "Buy Now checkout session was not found or has expired." },
               { status: 404 }
             );
           }
-          const p = pRows[0];
-          const codEnabled = Boolean(
-            p.cod_enabled !== undefined && p.cod_enabled !== null ? p.cod_enabled : 1
-          );
-          if (!codEnabled) {
+          if (existingAttempt.status === "converted") {
             return NextResponse.json(
-              {
-                ok: false,
-                error: "One or more items in your order are not eligible for Cash on Delivery. Online payment is required.",
-              },
-              { status: 400 }
+              { ok: false, error: "This checkout has already been completed." },
+              { status: 409 }
             );
           }
-          if (p.cod_fee != null) codFees.push(Number(p.cod_fee));
-          buyNowSubtotal += Number(p.price || 0) * Number(it.quantity || 1);
+          if (buyNowItems.length === 0 && Array.isArray(existingAttempt.checkoutData?.items)) {
+            buyNowItems = existingAttempt.checkoutData.items.map((it: any) => ({
+              productId: it.productId,
+              colorId: it.colorId || null,
+              variantId: it.variantId || null,
+              quantity: Number(it.quantity || 1),
+            }));
+          }
         }
 
-        const highestCodFee = codFees.length > 0 ? Math.max(...codFees) : undefined;
+        if (buyNowItems.length === 0) {
+          return NextResponse.json(
+            { ok: false, error: "At least one item is required for Buy Now checkout." },
+            { status: 400 }
+          );
+        }
+
+        const preview = await evaluateBuyNowOrderPreview(buyNowItems);
+        if (!preview.isCodEligible) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: "One or more items in your order are not eligible for Cash on Delivery. Online payment is required.",
+            },
+            { status: 400 }
+          );
+        }
+
         const shippingQuote = await getShippingQuote({
           deliveryPincode: shippingData.shippingPostalCode,
-          subtotal: buyNowSubtotal,
+          subtotal: preview.netSubtotal,
           paymentMethod: "cod",
-          productCodFeeOverride: highestCodFee,
+          weightKg: preview.totalWeightKg,
+          productCodFeeOverride: preview.highestCodFee,
+          cartItems: preview.preparedItems,
         });
 
         if (!shippingQuote.serviceable) {
@@ -168,12 +202,13 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const finalOrderTotal = buyNowSubtotal + shippingQuote.finalCustomerShippingFee;
-        if (storeSettings.codMaxOrderValue && finalOrderTotal > storeSettings.codMaxOrderValue) {
+        const finalOrderTotal =
+          Math.round((preview.netSubtotal + shippingQuote.finalCustomerShippingFee) * 100) / 100;
+        if (storeSettings.codMaxOrderValue && preview.netSubtotal > storeSettings.codMaxOrderValue) {
           return NextResponse.json(
             {
               ok: false,
-              error: `Order total of ₹${finalOrderTotal} exceeds the maximum Cash on Delivery limit of ₹${storeSettings.codMaxOrderValue}. Online payment is required.`,
+              error: `Order subtotal of ₹${preview.netSubtotal} exceeds the maximum Cash on Delivery limit of ₹${storeSettings.codMaxOrderValue}. Online payment is required.`,
             },
             { status: 400 }
           );
@@ -181,13 +216,16 @@ export async function POST(request: NextRequest) {
 
         if (body.expectedShippingFee !== undefined && body.expectedShippingFee !== null) {
           if (Number(body.expectedShippingFee) !== shippingQuote.finalCustomerShippingFee) {
-            console.error(`[API /orders 409 BuyNow] body.expectedShippingFee=${body.expectedShippingFee} (${typeof body.expectedShippingFee}) vs shippingQuote=${shippingQuote.finalCustomerShippingFee}`);
+            console.error(
+              `[API /orders 409 BuyNow] body.expectedShippingFee=${body.expectedShippingFee} vs shippingQuote=${shippingQuote.finalCustomerShippingFee}`
+            );
             return NextResponse.json(
               {
                 ok: false,
                 code: "SHIPPING_PRICE_CHANGED",
                 error: "shipping price changed",
-                message: "Shipping fee has changed since you reviewed your order. Please review the updated total and confirm.",
+                message:
+                  "Shipping fee has changed since you reviewed your order. Please review the updated total and confirm.",
                 newShippingFee: shippingQuote.finalCustomerShippingFee,
                 newTotal: finalOrderTotal,
                 quote: shippingQuote,
@@ -200,29 +238,11 @@ export async function POST(request: NextRequest) {
         const order = await createOrderFromBuyNow(
           user.id,
           { ...shippingData, paymentMethod: "Cash on Delivery" },
-          body.items,
-          { paymentMethod: "Cash on Delivery" }
+          buyNowItems,
+          { paymentMethod: "Cash on Delivery", attemptId: targetAttemptId }
         );
 
-        // If an intent/attempt existed, mark it converted/consumed if applicable
-        const targetAttemptId = body.intentId || body.attemptId;
-        if (targetAttemptId) {
-          try {
-            await query(
-              "UPDATE checkout_attempts SET status = 'converted', order_id = ?, updated_at = NOW() WHERE id = ? AND user_id = ?",
-              [order.id, targetAttemptId, user.id]
-            );
-            await query(
-              "UPDATE stock_reservations SET status = 'consumed', updated_at = NOW() WHERE attempt_id = ? AND status = 'active'",
-              [targetAttemptId]
-            );
-          } catch {}
-        }
-
-        return NextResponse.json(
-          { ok: true, order },
-          { status: 201 }
-        );
+        return NextResponse.json({ ok: true, order }, { status: 201 });
       } else {
         // Cart Checkout: query user's active cart joined with products to verify COD eligibility
         const activeItems = await query<any[]>(
@@ -335,44 +355,27 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Standard Online Prepaid Flow: Create or reuse checkout attempt.
+    // Standard Online Prepaid Flow: Create or reuse checkout attempt with live server pricing & shipping.
     let attempt;
     const targetAttemptId = body.intentId || body.attemptId;
+    const isExplicitBuyNow = Boolean(body.isBuyNow || body.intentId);
+
     if (targetAttemptId) {
-      const existingAttempt = await getCheckoutAttemptById(targetAttemptId);
-      if (existingAttempt && existingAttempt.userId === user.id) {
-        const isConverted = existingAttempt.status === "converted";
-        if (isConverted) {
-          return NextResponse.json({ ok: false, error: "This checkout has already been completed." }, { status: 409 });
-        }
-
-        const isExpired = new Date(existingAttempt.expiresAt) <= new Date();
-
-        // Verify stock reservations for this attempt are still actively held
-        const resRows = await query<Array<{ activeCount: number }>>(
-          "SELECT count(*) as activeCount FROM stock_reservations WHERE attempt_id = ? AND status = 'active'",
-          [existingAttempt.id]
-        );
-        const hasActiveReservations = Number(resRows?.[0]?.activeCount || 0) > 0;
-
-        if (!isExpired && hasActiveReservations) {
-          const updatedCheckoutData = {
-            ...existingAttempt.checkoutData,
-            shippingAddress: shippingData,
-          };
-          await query(
-            "UPDATE checkout_attempts SET status = 'pending', checkout_data = ?, updated_at = NOW() WHERE id = ?",
-            [JSON.stringify(updatedCheckoutData), existingAttempt.id]
-          );
-          existingAttempt.status = "pending";
-          existingAttempt.checkoutData = updatedCheckoutData;
-          attempt = existingAttempt;
-        }
+      attempt = await repriceAndSyncCheckoutAttempt(targetAttemptId, user.id, shippingData);
+      if (!attempt) {
+        await releaseCheckoutAttemptReservations(targetAttemptId).catch(() => {});
       }
     }
 
-    if (!attempt && body.isBuyNow && Array.isArray(body.items) && body.items.length > 0) {
-      attempt = await createBuyNowCheckoutAttempt(user.id, shippingData, body.items);
+    if (!attempt && isExplicitBuyNow) {
+      if (Array.isArray(body.items) && body.items.length > 0) {
+        attempt = await createBuyNowCheckoutAttempt(user.id, shippingData, body.items);
+      } else {
+        return NextResponse.json(
+          { ok: false, error: "Buy Now checkout session expired. Please return to the product page and try again." },
+          { status: 410 }
+        );
+      }
     } else if (!attempt) {
       attempt = await createCheckoutAttemptFromCart(user.id, shippingData);
     }

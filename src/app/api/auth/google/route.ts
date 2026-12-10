@@ -20,10 +20,18 @@ import {
  * - Cookie is HttpOnly, SameSite=Lax, Secure in production.
  * - GOOGLE_CLIENT_SECRET is never included in the authorization URL.
  */
+const OAUTH_REDIRECT_COOKIE = "dearr_oauth_redirect";
+
 export async function GET(request: Request): Promise<NextResponse> {
   try {
     const state = generateOAuthState();
     const authUrl = buildGoogleAuthUrl(state);
+    const reqUrl = new URL(request.url);
+    const redirectParam = reqUrl.searchParams.get("redirect");
+    const safeRedirect =
+      redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
+        ? redirectParam
+        : null;
 
     const isProduction = process.env.NODE_ENV === "production";
 
@@ -38,9 +46,19 @@ export async function GET(request: Request): Promise<NextResponse> {
       maxAge: GOOGLE_STATE_MAX_AGE,
     });
 
+    if (safeRedirect) {
+      response.cookies.set(OAUTH_REDIRECT_COOKIE, safeRedirect, {
+        httpOnly: true,
+        secure: isProduction,
+        sameSite: "lax",
+        path: "/",
+        maxAge: GOOGLE_STATE_MAX_AGE,
+      });
+    }
+
     return response;
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Internal server error";
+    console.error("[Google Auth Init Error]", err instanceof Error ? err.message : err);
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/$/, "") || "https://dearr.in";
     return NextResponse.redirect(
       new URL("/login?error=oauth_config_error", baseUrl)

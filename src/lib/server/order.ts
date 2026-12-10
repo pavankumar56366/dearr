@@ -612,7 +612,15 @@ export async function createOrderFromCart(
         itemName = `${row.p_name} (${row.c_name})`;
       } else {
         unitPrice = Number(row.p_price || 0);
-        effectiveStock = Number(row.p_stock ?? 0);
+        const [prodResRows]: any = await conn.execute(
+          `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+           FROM stock_reservations
+           WHERE product_id = ? AND color_id IS NULL AND variant_id IS NULL
+             AND status = 'active' AND expires_at > NOW()`,
+          [row.product_id]
+        );
+        const prodReserved = Number(prodResRows?.[0]?.reserved_qty || 0);
+        effectiveStock = Math.max(0, Number(row.p_stock ?? 0) - prodReserved);
       }
 
       const quantity = Number(row.quantity);
@@ -842,16 +850,32 @@ export async function createOrderFromBuyNow(
   userId: string,
   shippingInput: CreateOrderInput,
   items: BuyNowOrderItemInput[],
-  options?: { paymentMethod?: string }
+  options?: { paymentMethod?: string; attemptId?: string | null }
 ): Promise<OrderRecord> {
   const cleanUserId = validateId(userId, "User ID");
   const validatedAddress = validateShippingAddress(shippingInput);
+  const excludeAttemptId = options?.attemptId ? validateId(options.attemptId, "Attempt ID") : null;
 
   if (!Array.isArray(items) || items.length === 0) {
     throw new OrderValidationError("At least one item is required for Buy Now", 400);
   }
 
   const createdOrderId = await withTransaction(async (conn) => {
+    if (excludeAttemptId) {
+      const [attRows]: any = await conn.execute(
+        "SELECT id, user_id, status FROM checkout_attempts WHERE id = ? LIMIT 1 FOR UPDATE",
+        [excludeAttemptId]
+      );
+      if (attRows && attRows.length > 0) {
+        if (attRows[0].user_id !== cleanUserId) {
+          throw new OrderValidationError("Unauthorized checkout session access", 403);
+        }
+        if (attRows[0].status === "converted") {
+          throw new OrderValidationError("This checkout has already been completed.", 409);
+        }
+      }
+    }
+
     const isCod =
       options?.paymentMethod === "Cash on Delivery" ||
       options?.paymentMethod === "cod" ||
@@ -961,10 +985,14 @@ export async function createOrderFromBuyNow(
         });
 
         const [varResRows]: any = await conn.execute(
-          `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
-           FROM stock_reservations
-           WHERE variant_id = ? AND status = 'active' AND expires_at > NOW()`,
-          [cleanVariantId]
+          excludeAttemptId
+            ? `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+               FROM stock_reservations
+               WHERE variant_id = ? AND status = 'active' AND expires_at > NOW() AND attempt_id != ?`
+            : `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+               FROM stock_reservations
+               WHERE variant_id = ? AND status = 'active' AND expires_at > NOW()`,
+          excludeAttemptId ? [cleanVariantId, excludeAttemptId] : [cleanVariantId]
         );
         const variantReservedStock = Number(varResRows?.[0]?.reserved_qty || 0);
         effectiveStock = Math.max(0, Number(variantRecord.stock_quantity ?? 0) - variantReservedStock);
@@ -972,31 +1000,65 @@ export async function createOrderFromBuyNow(
         itemName = colorRecord
           ? `${product.name} (${colorRecord.name} / ${variantRecord.size_name || variantRecord.name})`
           : `${product.name} (${variantRecord.name})`;
-      } else if (hasColors || cleanColorId) {
-        if (!cleanColorId) {
-          throw new OrderValidationError(`Please select a color for product "${product.name}"`, 400);
-        }
-        const [colorRows]: any = await conn.execute(
-          "SELECT id, product_id, name, slug, hex, sku, stock, reserved_stock, price_override, is_active FROM product_colors WHERE id = ? LIMIT 1",
-          [cleanColorId]
-        );
-        if (!colorRows || colorRows.length === 0 || colorRows[0].product_id !== cleanProductId) {
-          throw new OrderValidationError(`Selected color does not belong to product "${product.name}"`, 400);
-        }
-        colorRecord = colorRows[0];
-        const isColorActive = Boolean(colorRecord.is_active === 1 || colorRecord.is_active === true);
-        if (!isColorActive) {
-          throw new OrderValidationError(`Color "${colorRecord.name}" is currently inactive`, 400);
-        }
-        unitPrice = resolveAuthoritativeUnitPrice({
-          productPrice: product.price,
-          colorPriceOverride: colorRecord.price_override,
-        });
-        effectiveStock = Math.max(0, Number(colorRecord.stock ?? 0) - Number(colorRecord.reserved_stock ?? 0));
-        itemName = `${product.name} (${colorRecord.name})`;
       } else {
-        unitPrice = Number(product.price || 0);
-        effectiveStock = Number(product.stock_quantity ?? 0);
+        const [activeVarRows]: any = await conn.execute(
+          `SELECT COUNT(*) AS cnt FROM product_variants WHERE product_id = ? AND is_active = 1`,
+          [cleanProductId]
+        );
+        if (Number(activeVarRows?.[0]?.cnt || 0) > 0) {
+          throw new OrderValidationError(`Please select a size or option for product "${product.name}"`, 400);
+        }
+
+        if (hasColors || cleanColorId) {
+          if (!cleanColorId) {
+            throw new OrderValidationError(`Please select a color for product "${product.name}"`, 400);
+          }
+          const [colorRows]: any = await conn.execute(
+            "SELECT id, product_id, name, slug, hex, sku, stock, reserved_stock, price_override, is_active FROM product_colors WHERE id = ? LIMIT 1",
+            [cleanColorId]
+          );
+          if (!colorRows || colorRows.length === 0 || colorRows[0].product_id !== cleanProductId) {
+            throw new OrderValidationError(`Selected color does not belong to product "${product.name}"`, 400);
+          }
+          colorRecord = colorRows[0];
+          const isColorActive = Boolean(colorRecord.is_active === 1 || colorRecord.is_active === true);
+          if (!isColorActive) {
+            throw new OrderValidationError(`Color "${colorRecord.name}" is currently inactive`, 400);
+          }
+          unitPrice = resolveAuthoritativeUnitPrice({
+            productPrice: product.price,
+            colorPriceOverride: colorRecord.price_override,
+          });
+          let selfColorReserved = 0;
+          if (excludeAttemptId) {
+            const [selfRes]: any = await conn.execute(
+              `SELECT COALESCE(SUM(quantity), 0) AS self_qty
+               FROM stock_reservations
+               WHERE attempt_id = ? AND color_id = ? AND variant_id IS NULL AND status = 'active' AND expires_at > NOW()`,
+              [excludeAttemptId, colorRecord.id]
+            );
+            selfColorReserved = Number(selfRes?.[0]?.self_qty || 0);
+          }
+          const activeColorReserved = Math.max(0, Number(colorRecord.reserved_stock ?? 0) - selfColorReserved);
+          effectiveStock = Math.max(0, Number(colorRecord.stock ?? 0) - activeColorReserved);
+          itemName = `${product.name} (${colorRecord.name})`;
+        } else {
+          unitPrice = Number(product.price || 0);
+          const [prodResRows]: any = await conn.execute(
+            excludeAttemptId
+              ? `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+                 FROM stock_reservations
+                 WHERE product_id = ? AND color_id IS NULL AND variant_id IS NULL
+                   AND status = 'active' AND expires_at > NOW() AND attempt_id != ?`
+              : `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+                 FROM stock_reservations
+                 WHERE product_id = ? AND color_id IS NULL AND variant_id IS NULL
+                   AND status = 'active' AND expires_at > NOW()`,
+            excludeAttemptId ? [cleanProductId, excludeAttemptId] : [cleanProductId]
+          );
+          const prodReserved = Number(prodResRows?.[0]?.reserved_qty || 0);
+          effectiveStock = Math.max(0, Number(product.stock_quantity ?? 0) - prodReserved);
+        }
       }
 
       if (quantity > effectiveStock) {
@@ -1178,11 +1240,22 @@ export async function createOrderFromBuyNow(
             );
           }
         } else if (item.colorId) {
+          const [selfColorRows]: any = excludeAttemptId
+            ? await conn.execute(
+                `SELECT COALESCE(SUM(quantity), 0) AS self_qty
+                 FROM stock_reservations
+                 WHERE attempt_id = ? AND color_id = ? AND variant_id IS NULL AND status = 'active'`,
+                [excludeAttemptId, item.colorId]
+              )
+            : [[{ self_qty: 0 }]];
+          const releaseReserved = Number(selfColorRows?.[0]?.self_qty || 0);
           const [result]: any = await conn.execute(
             `UPDATE product_colors
-             SET stock = stock - ?, updated_at = NOW()
+             SET stock = stock - ?,
+                 reserved_stock = GREATEST(0, reserved_stock - ?),
+                 updated_at = NOW()
              WHERE id = ? AND stock >= ?`,
-            [qty, item.colorId, qty]
+            [qty, releaseReserved, item.colorId, qty]
           );
           if (result.affectedRows === 0) {
             throw new OrderValidationError(
@@ -1205,6 +1278,17 @@ export async function createOrderFromBuyNow(
           }
         }
       }
+    }
+
+    if (excludeAttemptId) {
+      await conn.execute(
+        "UPDATE checkout_attempts SET status = 'converted', order_id = ?, updated_at = NOW() WHERE id = ? AND user_id = ?",
+        [orderId, excludeAttemptId, cleanUserId]
+      );
+      await conn.execute(
+        "UPDATE stock_reservations SET status = 'consumed', updated_at = NOW() WHERE attempt_id = ? AND status = 'active'",
+        [excludeAttemptId]
+      );
     }
 
     // Customer's cart is untouched!

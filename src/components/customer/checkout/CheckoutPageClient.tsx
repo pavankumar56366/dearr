@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback, useEffect, useMemo } from "react";
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCart, type CartItem } from "@/context/CartContext";
@@ -153,6 +153,7 @@ export default function CheckoutPageClient() {
   const [isAddressValidated, setIsAddressValidated] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentOption>("razorpay");
   const [isProcessing, setIsProcessing] = useState(false);
+  const submitInFlightRef = useRef(false);
   const [orderNumber, setOrderNumber] = useState<string>("DEAR-10001");
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
   const [storeSettings, setStoreSettings] = useState<{
@@ -270,10 +271,10 @@ export default function CheckoutPageClient() {
       return (intentData.items || []).map((it: any) => ({
         id: it.id,
         productId: it.productId,
-        slug: `product-${it.productId}`,
+        slug: it.productSlug || `product-${it.productId}`,
         name: it.productName,
         image: it.imageUrl || "/product-samples/1.jpeg",
-        category: "3D Printing",
+        category: it.categoryName || "3D Printing",
         price: it.unitPrice,
         compareAtPrice: null,
         quantity: it.quantity,
@@ -295,6 +296,7 @@ export default function CheckoutPageClient() {
   const activeTotalCount = intentData
     ? (intentData.items || []).reduce((count: number, it: any) => count + it.quantity, 0)
     : totalCount;
+  const activeHasUnavailableItems = intentData ? false : hasUnavailableItems;
 
   // Real-time server quote fetch based on delivery PIN code & payment method
   useEffect(() => {
@@ -313,6 +315,7 @@ export default function CheckoutPageClient() {
         deliveryPincode: pincode,
         paymentMethod,
         subtotal: netAmount,
+        ...(intentId ? { intentId } : {}),
       }),
     })
       .then((res) => res.json())
@@ -327,17 +330,19 @@ export default function CheckoutPageClient() {
     return () => {
       isCurrent = false;
     };
-  }, [address.postalCode, paymentMethod, activeSubtotal, activeDiscount]);
+  }, [address.postalCode, paymentMethod, activeSubtotal, activeDiscount, intentId]);
 
-  const activeShippingFee = intentData
-    ? intentData.shippingAmount
-    : shippingQuote
+  const netActiveSubtotal = Math.max(0, activeSubtotal - activeDiscount);
+  const freeShippingThreshold = Number(storeSettings.freeShippingThreshold ?? 0);
+  const activeShippingFee = shippingQuote
     ? shippingQuote.finalCustomerShippingFee
-    : (paymentMethod !== "cod" && activeSubtotal >= storeSettings.freeShippingThreshold ? 0 : storeSettings.defaultShippingFee);
+    : intentData
+    ? Number(intentData.shippingAmount ?? 0)
+    : paymentMethod !== "cod" && freeShippingThreshold > 0 && netActiveSubtotal >= freeShippingThreshold
+    ? 0
+    : storeSettings.defaultShippingFee;
 
-  const activeTotalPayable = intentData
-    ? intentData.totalAmount
-    : Math.max(0, activeSubtotal - activeDiscount + activeShippingFee);
+  const activeTotalPayable = Math.max(0, netActiveSubtotal + activeShippingFee);
 
   const isCodMasterEnabled = Boolean(storeSettings.codEnabled);
   const areItemsCodEligible = useMemo(() => {
@@ -364,7 +369,7 @@ export default function CheckoutPageClient() {
       return "Cash on Delivery is currently disabled for this store. Please complete checkout using online payment.";
     }
     if (!areItemsCodEligible) {
-      return "One or more items in your cart are not eligible for Cash on Delivery. Online payment is required.";
+      return "One or more selected items are not eligible for Cash on Delivery. Online payment is required.";
     }
     if (exceedsCodMax) {
       return `Cash on Delivery is limited to orders up to ₹${maxCodLimit.toLocaleString("en-IN")}. Please select online payment.`;
@@ -501,7 +506,7 @@ export default function CheckoutPageClient() {
 
   // Proceed to payment / Place Order
   const handleProceedToPayment = useCallback(() => {
-    if (isProcessing) return;
+    if (isProcessing || submitInFlightRef.current) return;
 
     // 1. If currently on delivery step, validate address and move to payment step
     if (currentStep === "delivery") {
@@ -544,14 +549,14 @@ export default function CheckoutPageClient() {
       }
     }
 
-    // 3. Prevent checkout if empty or unavailable items
-    if (items.length === 0) {
-      setAlertNotice("Cannot proceed with an empty cart.");
+    // 3. Prevent checkout if active order items are empty or unavailable
+    if (activeItems.length === 0) {
+      setAlertNotice(intentId ? "Direct checkout item is no longer available." : "Cannot proceed with an empty cart.");
       setTimeout(() => setAlertNotice(null), 3000);
       return;
     }
 
-    if (hasUnavailableItems) {
+    if (activeHasUnavailableItems) {
       setAlertNotice("Cannot proceed while out-of-stock items exist in the cart.");
       setTimeout(() => setAlertNotice(null), 4000);
       return;
@@ -564,6 +569,7 @@ export default function CheckoutPageClient() {
     }
 
     // 4. Server-authoritative Order API call
+    submitInFlightRef.current = true;
     setIsProcessing(true);
 
     (async () => {
@@ -615,6 +621,7 @@ export default function CheckoutPageClient() {
               const payData = await payRes.json();
 
               if (!payRes.ok || !payData.ok) {
+                submitInFlightRef.current = false;
                 setIsProcessing(false);
                 setAlertNotice(payData.error || "Failed to initialize payment. Please try again.");
                 return;
@@ -623,6 +630,7 @@ export default function CheckoutPageClient() {
               const scriptLoaded = await loadRazorpayScript();
 
               if (!scriptLoaded || typeof (window as WindowWithRazorpay).Razorpay === "undefined") {
+                submitInFlightRef.current = false;
                 setIsProcessing(false);
                 setAlertNotice(
                   "Unable to connect to payment gateway. Please check your internet connection and try again."
@@ -652,6 +660,7 @@ export default function CheckoutPageClient() {
                 },
                 handler: async function (paymentResp: any) {
                   try {
+                    submitInFlightRef.current = true;
                     setIsProcessing(true);
                     setAlertNotice("Verifying payment with gateway...");
 
@@ -701,7 +710,7 @@ export default function CheckoutPageClient() {
                     // Sync admin/local session store
                     try {
                       const adminOrder = createAdminOrderFromCheckout({
-                        items,
+                        items: activeItems,
                         customer: {
                           name: address.fullName,
                           email: address.email,
@@ -731,17 +740,24 @@ export default function CheckoutPageClient() {
                     if (!intentId) {
                       await clearCart();
                     }
+                    submitInFlightRef.current = false;
                     setIsProcessing(false);
                     router.push(`/order-confirmed?orderNumber=${finalOrderNumber}`);
                   } catch (err: any) {
+                    submitInFlightRef.current = false;
                     setIsProcessing(false);
                     setAlertNotice(err.message || "Payment verification failed. Please contact support.");
                   }
                 },
                 modal: {
                   ondismiss: async function () {
+                    submitInFlightRef.current = false;
                     setIsProcessing(false);
-                    setAlertNotice("Payment checkout was closed. Your cart remains saved so you can complete your purchase anytime.");
+                    setAlertNotice(
+                      intentId
+                        ? "Payment checkout was closed. Your shopping cart remains untouched and you can complete payment anytime."
+                        : "Payment checkout was closed. Your cart remains saved so you can complete your purchase anytime."
+                    );
                     try {
                       await fetch("/api/payments/cancel", {
                         method: "POST",
@@ -789,6 +805,7 @@ export default function CheckoutPageClient() {
               (window as any).__lastRazorpayOptions = options;
 
               rzp.on("payment.failed", async function (failResp: any) {
+                submitInFlightRef.current = false;
                 setIsProcessing(false);
                 const errorCode = failResp?.error?.code || null;
                 const desc =
@@ -849,11 +866,13 @@ export default function CheckoutPageClient() {
               if (targetAttemptId) {
                 fetch(`/api/checkout/attempts/${targetAttemptId}/opened`, { method: "POST" }).catch(() => {});
               }
+              submitInFlightRef.current = false;
               setIsProcessing(false);
               return;
             } catch (err: any) {
+              submitInFlightRef.current = false;
               setIsProcessing(false);
-              setAlertNotice(err.message || "Payment service encounter an error. Please try again.");
+              setAlertNotice(err.message || "Payment service encountered an error. Please try again.");
               return;
             }
           }
@@ -861,7 +880,7 @@ export default function CheckoutPageClient() {
           // Non-Razorpay / COD
           try {
             const adminOrder = createAdminOrderFromCheckout({
-              items,
+              items: activeItems,
               customer: {
                 name: address.fullName,
                 email: address.email,
@@ -890,6 +909,7 @@ export default function CheckoutPageClient() {
           if (!intentId) {
             await clearCart();
           }
+          submitInFlightRef.current = false;
           setIsProcessing(false);
           router.push(`/order-confirmed?orderNumber=${createdOrder.orderNumber}`);
           return;
@@ -897,6 +917,7 @@ export default function CheckoutPageClient() {
 
         // If 409 Shipping price changed
         if (res.status === 409 && (data.code === "SHIPPING_PRICE_CHANGED" || data.error === "shipping price changed")) {
+          submitInFlightRef.current = false;
           setIsProcessing(false);
           if (typeof data.newShippingFee === "number") {
             setShippingQuote((prev) =>
@@ -920,24 +941,32 @@ export default function CheckoutPageClient() {
 
         // Unserviceable pincode error from server
         if (!res.ok && data.error && /unserviceable|not available to pincode|not serviceable/i.test(data.error)) {
+          submitInFlightRef.current = false;
           setIsProcessing(false);
           setAlertNotice(`${data.error} Please change your delivery address to proceed.`);
           setCurrentStep("delivery");
           return;
         }
 
-        // If guest/unauthenticated (401), redirect to login with cart preserved
+        // If guest/unauthenticated (401), redirect to login preserving checkout URL + intentId
         if (res.status === 401) {
+          submitInFlightRef.current = false;
           setIsProcessing(false);
-          router.push("/login?redirect=/checkout");
+          const currentPath =
+            typeof window !== "undefined"
+              ? `${window.location.pathname}${window.location.search}`
+              : "/checkout";
+          router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
           return;
         }
 
         // Real API error (e.g. 400 Insufficient stock)
+        submitInFlightRef.current = false;
         setIsProcessing(false);
         setAlertNotice(data.error || "Failed to create order. Please try again.");
       } catch (err: any) {
         console.error("Order creation network error:", err);
+        submitInFlightRef.current = false;
         setIsProcessing(false);
         setAlertNotice("Network error while creating order. Please check your connection and try again.");
       }
@@ -948,9 +977,9 @@ export default function CheckoutPageClient() {
     selectedAddressId,
     address,
     saveNewAddress,
-    items,
+    activeItems,
     paymentMethod,
-    hasUnavailableItems,
+    activeHasUnavailableItems,
     clearCart,
     router,
     activeAttemptId,
@@ -1041,9 +1070,9 @@ export default function CheckoutPageClient() {
           />
           <CheckoutDemoSuccess
             orderNumber={orderNumber}
-            items={items}
-            subtotal={subtotal}
-            totalCount={totalCount}
+            items={activeItems}
+            subtotal={activeSubtotal}
+            totalCount={activeTotalCount}
             address={address}
             onReset={handleReset}
           />
@@ -1180,7 +1209,9 @@ export default function CheckoutPageClient() {
               isProcessing={isProcessing}
               onProceedToPayment={handleProceedToPayment}
               isAddressValid={isAddressValidated}
-              hasUnavailableItems={hasUnavailableItems}
+              hasUnavailableItems={activeHasUnavailableItems}
+              isBuyNow={Boolean(intentId)}
+              backToProductSlug={activeItems[0]?.slug}
               shippingFee={activeShippingFee}
               codFee={shippingQuote?.codFeeAmount || 0}
               courierName={shippingQuote?.courierName}

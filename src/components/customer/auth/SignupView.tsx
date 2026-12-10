@@ -12,7 +12,15 @@ export function SignupView() {
 
   React.useEffect(() => {
     if (!isLoading && isLoggedIn) {
-      router.replace("/account");
+      const redirectParam =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("redirect")
+          : null;
+      const destination =
+        redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
+          ? redirectParam
+          : "/account";
+      router.replace(destination);
     }
   }, [isLoading, isLoggedIn, router]);
 

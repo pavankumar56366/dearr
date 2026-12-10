@@ -25,6 +25,8 @@ interface CheckoutSummaryProps {
   freeShippingThreshold?: number;
   totalPayable?: number;
   discount?: number;
+  isBuyNow?: boolean;
+  backToProductSlug?: string;
 }
 
 export default function CheckoutSummary({
@@ -44,6 +46,8 @@ export default function CheckoutSummary({
   freeShippingThreshold,
   totalPayable,
   discount = 0,
+  isBuyNow = false,
+  backToProductSlug,
 }: CheckoutSummaryProps) {
   const isSubmitDisabled = !isAddressValid || totalCount === 0 || hasUnavailableItems || isProcessing;
   const effectiveShipping = shippingFee !== undefined ? shippingFee : 0;
@@ -60,18 +64,31 @@ export default function CheckoutSummary({
         boxShadow: "var(--shadow-card)",
       }}
     >
-      <div className="flex items-center justify-between pb-3 border-b border-neutral-100">
-        <h2
-          className="text-base font-bold tracking-tight"
-          style={{ color: "var(--color-neutral-900)" }}
-        >
-          Order Summary ({totalCount} {totalCount === 1 ? "item" : "items"})
-        </h2>
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-neutral-100">
+        <div className="flex flex-col gap-0.5">
+          <h2
+            className="text-base font-bold tracking-tight"
+            style={{ color: "var(--color-neutral-900)" }}
+          >
+            Order Summary ({totalCount} {totalCount === 1 ? "item" : "items"})
+          </h2>
+          {isBuyNow && (
+            <span className="text-[11px] font-semibold text-emerald-700">
+              Direct Buy Now · Your cart remains saved
+            </span>
+          )}
+        </div>
         <Link
-          href="/cart"
-          className="text-xs font-semibold text-neutral-600 hover:text-neutral-900 hover:underline"
+          href={
+            isBuyNow
+              ? backToProductSlug && !backToProductSlug.startsWith("product-")
+                ? `/product/${encodeURIComponent(backToProductSlug)}`
+                : "/shop"
+              : "/cart"
+          }
+          className="text-xs font-semibold text-neutral-600 hover:text-neutral-900 hover:underline shrink-0"
         >
-          Edit Cart
+          {isBuyNow ? "Change Selection" : "Edit Cart"}
         </Link>
       </div>
 
