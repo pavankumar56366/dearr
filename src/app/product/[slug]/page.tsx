@@ -1,6 +1,14 @@
 import { cache, Suspense } from "react";
 import type { Metadata } from "next";
-import { findProductBySlug, getRelatedProducts } from "@/lib/server";
+import { findProductBySlug, getRelatedProducts, type Product } from "@/lib/server";
+import {
+  BRAND_OG_FALLBACK_HEIGHT,
+  BRAND_OG_FALLBACK_PATH,
+  BRAND_OG_FALLBACK_WIDTH,
+  buildProductShareDescription,
+  getCanonicalProductUrl,
+  toProductionHttpsAssetUrl,
+} from "@/lib/site";
 import {
   ProductDetailsClient,
   ProductNotFound,
@@ -30,6 +38,7 @@ export async function generateMetadata({
 }: ProductPageProps): Promise<Metadata> {
   const { slug } = await params;
   const cleanSlug = slug?.trim().toLowerCase();
+  const fallbackOgImageUrl = toProductionHttpsAssetUrl(BRAND_OG_FALLBACK_PATH);
 
   try {
     const product = await getCachedProduct(cleanSlug);
@@ -38,38 +47,100 @@ export async function generateMetadata({
       return {
         title: "Product Not Found — Dearr | 3D Printed Products",
         description: "The requested 3D printed product could not be found.",
+        openGraph: {
+          title: "Product Not Found — Dearr",
+          description: "Discover adorable 3D-printed gifts and collectibles from Dearr.",
+          siteName: "Dearr",
+          type: "website",
+          images: [
+            {
+              url: fallbackOgImageUrl,
+              width: BRAND_OG_FALLBACK_WIDTH,
+              height: BRAND_OG_FALLBACK_HEIGHT,
+              alt: "Dearr — 3D Printed Gifts & Collectibles",
+            },
+          ],
+        },
+        twitter: {
+          card: "summary_large_image",
+          title: "Product Not Found — Dearr",
+          description: "Discover adorable 3D-printed gifts and collectibles from Dearr.",
+          images: [fallbackOgImageUrl],
+        },
       };
     }
 
-    const firstImage =
+    const activeColorImg =
+      product.hasColors && Array.isArray(product.colors)
+        ? product.colors.find((c) => c.isActive && c.primaryImage)?.primaryImage
+        : null;
+    const sharedImg = product.images?.find((img) => !img.colorId);
+    const rawFirstImage =
+      activeColorImg ||
+      sharedImg?.url ||
+      sharedImg?.storagePath ||
       product.images?.[0]?.url ||
       product.images?.[0]?.storagePath ||
-      "/product-samples/1.jpeg";
+      null;
+    const canonicalUrl = getCanonicalProductUrl(product.slug);
+    const ogImageUrl = toProductionHttpsAssetUrl(rawFirstImage, BRAND_OG_FALLBACK_PATH);
+    const usingBrandFallback = ogImageUrl === fallbackOgImageUrl;
+    const ogTitle = `${product.name} — Dearr`;
+    const ogDescription = buildProductShareDescription(product.description, 155);
 
     return {
       title: `${product.name} — Dearr | 3D Printed Products`,
-      description: product.description,
+      description: ogDescription,
       alternates: {
-        canonical: `/product/${encodeURIComponent(product.slug)}`,
+        canonical: canonicalUrl,
       },
       openGraph: {
-        title: `${product.name} | Dearr 3D Printing`,
-        description: product.description,
+        title: ogTitle,
+        description: ogDescription,
+        url: canonicalUrl,
+        siteName: "Dearr",
+        type: "website",
         images: [
           {
-            url: firstImage,
-            width: 800,
-            height: 800,
-            alt: `${product.name} — Precision 3D Printed`,
+            url: ogImageUrl,
+            width: usingBrandFallback ? BRAND_OG_FALLBACK_WIDTH : 800,
+            height: usingBrandFallback ? BRAND_OG_FALLBACK_HEIGHT : 800,
+            alt: `${product.name} — Precision 3D Printed by Dearr`,
           },
         ],
+      },
+      twitter: {
+        card: "summary_large_image",
+        title: ogTitle,
+        description: ogDescription,
+        images: [ogImageUrl],
       },
     };
   } catch (err) {
     console.error("[Product Metadata Fetch Error]", err);
     return {
       title: "Dearr | 3D Printed Products",
-      description: "Precision 3D printed products.",
+      description: "Discover adorable 3D-printed gifts and collectibles from Dearr.",
+      openGraph: {
+        title: "Dearr — 3D Printed Products",
+        description: "Discover adorable 3D-printed gifts and collectibles from Dearr.",
+        siteName: "Dearr",
+        type: "website",
+        images: [
+          {
+            url: fallbackOgImageUrl,
+            width: BRAND_OG_FALLBACK_WIDTH,
+            height: BRAND_OG_FALLBACK_HEIGHT,
+            alt: "Dearr — Love Collects. We Deliver.",
+          },
+        ],
+      },
+      twitter: {
+        card: "summary_large_image",
+        title: "Dearr — 3D Printed Products",
+        description: "Discover adorable 3D-printed gifts and collectibles from Dearr.",
+        images: [fallbackOgImageUrl],
+      },
     };
   }
 }
@@ -84,8 +155,8 @@ export default async function ProductPage({ params }: ProductPageProps) {
   const { slug } = await params;
   const cleanSlug = slug?.trim().toLowerCase();
 
-  let product = null;
-  let relatedProducts: any[] = [];
+  let product: Product | null = null;
+  let relatedProducts: Product[] = [];
 
   try {
     product = await getCachedProduct(cleanSlug);

@@ -23,6 +23,7 @@ import Link from "next/link";
 import Image from "next/image";
 
 import ProductCard from "@/components/customer/home/ProductCard";
+import ShareProductButton from "@/components/customer/ShareProductButton";
 import { HeartIcon } from "@/components/customer/Icons";
 import { useCart } from "@/context/CartContext";
 import { getProductPrimaryImage, isUploadPath } from "@/lib/product-image";
@@ -872,6 +873,12 @@ function ListProductCard({ product }: { product: any }) {
 
           {/* Actions */}
           <div className="flex items-center gap-2">
+            <ShareProductButton
+              productName={product.name}
+              productSlug={product.slug}
+              description={product.description}
+              variant="inline-icon"
+            />
             <button
               type="button"
               className="w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 shadow-sm"

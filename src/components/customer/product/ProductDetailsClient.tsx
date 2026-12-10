@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProductCard from "@/components/customer/home/ProductCard";
@@ -10,6 +10,7 @@ import {
   PlusIcon,
   MinusIcon,
   TrashIcon,
+  AlertCircleIcon,
 } from "@/components/customer/Icons";
 
 import ProductGallery from "./ProductGallery";
@@ -21,7 +22,13 @@ import ProductSpecifications from "./ProductSpecifications";
 import ProductNotFound from "./ProductNotFound";
 import { PincodeServiceabilityWidget } from "./PincodeServiceabilityWidget";
 
+import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
+import {
+  savePendingBuyNow,
+  peekPendingBuyNowForProduct,
+  clearPendingBuyNow,
+} from "@/lib/buy-now-pending";
 import { getProductGalleryImages, getProductPrimaryImage } from "@/lib/product-image";
 
 interface ColorOrderRow {
@@ -46,6 +53,8 @@ export default function ProductDetailsClient({
   const router = useRouter();
   const searchParams = useSearchParams();
   const colorQueryParam = searchParams.get("color");
+  const buyNowResumeParam = searchParams.get("buyNowResume");
+  const { isLoggedIn, isLoading: authLoading } = useAuth();
 
   const base = directProduct ?? initialProduct ?? null;
   const activeSlug = propSlug || base?.slug;
@@ -194,7 +203,98 @@ export default function ProductDetailsClient({
 
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(undefined);
   const [singleQuantity, setSingleQuantity] = useState(1);
+  const [buyingNow, setBuyingNow] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [highlightVariantError, setHighlightVariantError] = useState(false);
+  const [highlightColorError, setHighlightColorError] = useState(false);
+
+  const colorSectionRef = useRef<HTMLDivElement>(null);
+  const variantSectionRef = useRef<HTMLDivElement>(null);
+  const buyNowInFlightRef = useRef(false);
+  const resumedBuyNowRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const { addItem, addBatchItems } = useCart();
+
+  // Auto-resume guest Buy Now flow after login/signup redirect
+  useEffect(() => {
+    if (
+      buyNowResumeParam !== "1" ||
+      authLoading ||
+      !isLoggedIn ||
+      !product ||
+      resumedBuyNowRef.current
+    ) {
+      return;
+    }
+
+    const pending = peekPendingBuyNowForProduct(product.slug || product.id);
+    if (!pending) {
+      resumedBuyNowRef.current = true;
+      return;
+    }
+
+    resumedBuyNowRef.current = true;
+
+    async function resumePendingBuyNow() {
+      if (!pending || !isMountedRef.current) return;
+
+      if (pending.activeColorId) {
+        setActiveColorId(pending.activeColorId);
+      }
+      if (pending.selectedVariantId) {
+        setSelectedVariantId(pending.selectedVariantId);
+      }
+      if (typeof pending.singleQuantity === "number" && pending.singleQuantity >= 1) {
+        setSingleQuantity(pending.singleQuantity);
+      }
+
+      setActionError(null);
+      setBuyingNow(true);
+      buyNowInFlightRef.current = true;
+
+      try {
+        const res = await fetch("/api/checkout/intent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: pending.items }),
+        });
+        const data = await res.json();
+        if (isMountedRef.current && res.ok && data.ok && data.intentId) {
+          clearPendingBuyNow();
+          router.push(`/checkout?intentId=${encodeURIComponent(data.intentId)}`);
+          return;
+        }
+        if (isMountedRef.current) {
+          clearPendingBuyNow();
+          if (typeof window !== "undefined") {
+            const cleanUrl = new URL(window.location.href);
+            cleanUrl.searchParams.delete("buyNowResume");
+            window.history.replaceState(null, "", cleanUrl.toString());
+          }
+          setActionError(data?.error || "Unable to resume checkout. Please verify your selection and try again.");
+        }
+      } catch {
+        if (isMountedRef.current) {
+          setActionError("Network error while resuming instant checkout. Please try again.");
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setBuyingNow(false);
+        }
+        buyNowInFlightRef.current = false;
+      }
+    }
+
+    resumePendingBuyNow();
+  }, [buyNowResumeParam, authLoading, isLoggedIn, product, router]);
 
   // Sync selected variant when availableVariants change or on color switch
   useEffect(() => {
@@ -391,6 +491,8 @@ export default function ProductDetailsClient({
   // Swatch Click Handler with deep linking
   const handleSelectColor = (color: any) => {
     setActiveColorId(color.id);
+    setHighlightColorError(false);
+    setActionError(null);
 
     // Sync deep link URL (?color=slug) without full-page refresh
     if (typeof window !== "undefined" && color.slug) {
@@ -463,6 +565,8 @@ export default function ProductDetailsClient({
   // Variant selector
   const handleVariantSelect = (variantId: string) => {
     setSelectedVariantId(variantId);
+    setHighlightVariantError(false);
+    setActionError(null);
     const variant = productVariants.find((v: any) => v.id === variantId);
     if (variant) {
       if (variant.stockQuantity <= 0 || !variant.isActive) {
@@ -473,10 +577,95 @@ export default function ProductDetailsClient({
     }
   };
 
+  const buildValidatedPurchaseItems = (): Array<{
+    productId: string;
+    variantId?: string | null;
+    colorId?: string | null;
+    quantity: number;
+  }> | null => {
+    setActionError(null);
+    setHighlightColorError(false);
+    setHighlightVariantError(false);
+
+    if (product.isActive === false || isOutOfStock) {
+      setActionError("This product or selected option is currently out of stock.");
+      return null;
+    }
+
+    if (hasColors && !hasVariants) {
+      if (colorRows.length === 0) {
+        setHighlightColorError(true);
+        setActionError("Please select a product color first.");
+        colorSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        return null;
+      }
+      for (const row of colorRows) {
+        const col = productColors.find((c) => c.id === row.colorId);
+        const colStock = col ? (col.availableStock ?? col.stock ?? 0) : 0;
+        if (!col || col.isActive === false || colStock <= 0) {
+          setHighlightColorError(true);
+          setActionError(col ? `Color "${col.name}" is out of stock. Choose another color.` : "Selected color is unavailable.");
+          colorSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+          return null;
+        }
+        if (row.quantity < 1 || row.quantity > colStock) {
+          setHighlightColorError(true);
+          setActionError(`Only ${colStock} unit${colStock === 1 ? "" : "s"} available for color "${col.name}".`);
+          colorSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+          return null;
+        }
+      }
+      return colorRows.map((r) => ({
+        productId: product.id,
+        colorId: r.colorId,
+        quantity: r.quantity,
+      }));
+    }
+
+    if (hasColors && !activeColor) {
+      setHighlightColorError(true);
+      setActionError("Please select a color before continuing.");
+      colorSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return null;
+    }
+
+    if (hasVariants && (!selectedVariantId || !currentVariant || currentVariant.isActive === false)) {
+      setHighlightVariantError(true);
+      setActionError("Please select a size or variant option before continuing.");
+      variantSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return null;
+    }
+
+    if (singleQuantity < 1 || singleQuantity > maxStock) {
+      setActionError(`Only ${maxStock} unit${maxStock === 1 ? "" : "s"} available right now.`);
+      return null;
+    }
+
+    if (hasVariants) {
+      return [
+        {
+          productId: product.id,
+          variantId: currentVariant?.id || null,
+          colorId: (hasColors && activeColor ? activeColor.id : currentVariant?.colorId) || null,
+          quantity: singleQuantity,
+        },
+      ];
+    }
+
+    return [
+      {
+        productId: product.id,
+        colorId: hasColors && activeColor ? activeColor.id : null,
+        quantity: singleQuantity,
+      },
+    ];
+  };
+
   // Add to Cart Action
   const handleAddToCart = async () => {
-    if (isOutOfStock || (hasVariants && !currentVariant)) {
-      throw new Error("Select an available product option.");
+    const validatedItems = buildValidatedPurchaseItems();
+    if (!validatedItems) {
+      throw new Error("Please select an available product option.");
     }
 
     if (hasVariants) {
@@ -540,60 +729,66 @@ export default function ProductDetailsClient({
     }
   };
 
-  // Buy Now Action: isolated checkout intent
+  // Buy Now Action: isolated direct checkout intent (does NOT touch shopping cart)
   const handleBuyNow = async () => {
-    if (isOutOfStock) return;
-    if (hasVariants && !selectedVariantId) return;
+    if (buyNowInFlightRef.current || buyingNow) return;
+
+    const itemsToOrder = buildValidatedPurchaseItems();
+    if (!itemsToOrder) return;
+
+    const redirectAfterLogin = `/product/${encodeURIComponent(product.slug)}?buyNowResume=1`;
+
+    if (!isLoggedIn) {
+      savePendingBuyNow({
+        productId: product.id,
+        productSlug: product.slug,
+        items: itemsToOrder,
+        activeColorId,
+        selectedVariantId,
+        singleQuantity,
+      });
+      router.push(`/login?redirect=${encodeURIComponent(redirectAfterLogin)}`);
+      return;
+    }
+
+    buyNowInFlightRef.current = true;
+    setBuyingNow(true);
+    setActionError(null);
 
     try {
-      let itemsToOrder: Array<{
-        productId: string;
-        variantId?: string | null;
-        colorId?: string | null;
-        quantity: number;
-      }> = [];
-
-      if (hasVariants) {
-        itemsToOrder = [
-          {
-            productId: product.id,
-            variantId: currentVariant?.id || null,
-            colorId: (hasColors && activeColor ? activeColor.id : currentVariant?.colorId) || null,
-            quantity: singleQuantity,
-          },
-        ];
-      } else if (hasColors) {
-        itemsToOrder = colorRows.map((r) => ({
-          productId: product.id,
-          colorId: r.colorId,
-          quantity: r.quantity,
-        }));
-      } else {
-        itemsToOrder = [
-          {
-            productId: product.id,
-            quantity: singleQuantity,
-          },
-        ];
-      }
-
       const res = await fetch("/api/checkout/intent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items: itemsToOrder }),
       });
 
+      if (res.status === 401) {
+        savePendingBuyNow({
+          productId: product.id,
+          productSlug: product.slug,
+          items: itemsToOrder,
+          activeColorId,
+          selectedVariantId,
+          singleQuantity,
+        });
+        router.push(`/login?redirect=${encodeURIComponent(redirectAfterLogin)}`);
+        return;
+      }
+
       const data = await res.json();
       if (res.ok && data.ok && data.intentId) {
+        clearPendingBuyNow();
         router.push(`/checkout?intentId=${encodeURIComponent(data.intentId)}`);
         return;
       }
 
-      if (data?.error) {
-        alert(data.error);
-      }
+      setActionError(data?.error || "Could not start Buy Now checkout. Please try again.");
     } catch (err) {
       console.error("[Buy Now Error]", err);
+      setActionError("Network error while starting checkout. Please check your connection.");
+    } finally {
+      setBuyingNow(false);
+      buyNowInFlightRef.current = false;
     }
   };
 
@@ -739,7 +934,12 @@ export default function ProductDetailsClient({
                 COLOR SWATCH SELECTOR (When product has multiple colors)
                 ========================================================== */}
             {hasColors && productColors.length > 0 && (
-              <div className="space-y-3 pt-2">
+              <div
+                ref={colorSectionRef}
+                className={`space-y-3 pt-2 rounded-2xl transition-all ${
+                  highlightColorError ? "p-3 -m-1 bg-red-50/60 ring-2 ring-error/80" : ""
+                }`}
+              >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">
@@ -959,38 +1159,86 @@ export default function ProductDetailsClient({
 
             {/* Reusable Variants Selector */}
             {hasVariants && (
-              <ProductVariants
-                variants={availableVariants}
-                selectedVariantId={selectedVariantId}
-                onSelectVariant={handleVariantSelect}
-                disabled={!product.isActive}
-                label={hasColors ? "Select Size / Option" : "Select Option"}
-              />
+              <div ref={variantSectionRef}>
+                <ProductVariants
+                  variants={availableVariants}
+                  selectedVariantId={selectedVariantId}
+                  onSelectVariant={handleVariantSelect}
+                  disabled={!product.isActive}
+                  label={hasColors ? "Select Size / Option" : "Select Option"}
+                  hasError={highlightVariantError}
+                  errorMessage={highlightVariantError ? "Please select an option before continuing." : null}
+                />
+              </div>
             )}
 
             {/* Quantity Selector: for simple products and single-combination variant products */}
             {(!hasColors || hasVariants) && (
               <QuantitySelector
                 quantity={singleQuantity}
-                onQuantityChange={setSingleQuantity}
+                onQuantityChange={(qty) => {
+                  setSingleQuantity(qty);
+                  setActionError(null);
+                }}
                 min={1}
                 max={isOutOfStock ? 0 : Math.min(maxStock, 10)}
                 disabled={isOutOfStock}
               />
             )}
 
-            {/* Product Actions (Add to Cart, Buy Now, Wishlist, Toast, and Mobile Sticky Bar) */}
+            {/* Inline Purchase Validation / Error Banner */}
+            {actionError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-semibold"
+                style={{
+                  background: "rgba(192, 7, 7, 0.08)",
+                  border: "1px solid rgba(192, 7, 7, 0.22)",
+                  color: "var(--color-error)",
+                }}
+              >
+                <AlertCircleIcon size={16} className="shrink-0 mt-0.5" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            {/* Product Actions (Primary Buy Now, Secondary Add to Cart, Wishlist, Share) */}
             <ProductActions
               productId={product.id}
               productSlug={product.slug}
               productName={product.name}
+              productDescription={product.description}
               price={hasColors && !hasVariants ? multiColorTotalPrice : effectiveDisplayPrice * singleQuantity}
               isOutOfStock={isOutOfStock}
               hasVariants={hasVariants}
               selectedVariantId={selectedVariantId}
+              isBuyingExternal={buyingNow}
+              onValidationError={() => {
+                buildValidatedPurchaseItems();
+              }}
               onAddToCart={handleAddToCart}
               onBuyNow={handleBuyNow}
             />
+
+            {(categorySlug === "customized" ||
+              categorySlug === "name-plate" ||
+              categorySlug === "lithophane-panel" ||
+              categorySlug === "litho-keychain" ||
+              Boolean(product.specifications?.customization)) && (
+              <div
+                className="px-3.5 py-2.5 rounded-xl text-xs flex items-center gap-2"
+                style={{
+                  background: "rgba(255, 203, 86, 0.14)",
+                  border: "1px solid rgba(255, 203, 86, 0.45)",
+                  color: "var(--color-neutral-800)",
+                }}
+              >
+                <span aria-hidden="true">✏️</span>
+                <span>
+                  Custom personalization details (names or photos) are collected securely right after your order confirmation.
+                </span>
+              </div>
+            )}
 
             {/* Delivery & Pincode Serviceability Check Widget */}
             <PincodeServiceabilityWidget
