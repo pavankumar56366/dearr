@@ -221,12 +221,15 @@ export async function createCheckoutAttemptFromCart(
          ci.quantity,
          p.id AS p_id,
          p.name AS p_name,
+         p.slug AS p_slug,
          p.price AS p_price,
          p.stock_quantity AS p_stock,
          p.is_active AS p_is_active,
          p.has_colors AS p_has_colors,
          p.cod_enabled AS p_cod_enabled,
+         p.cod_fee AS p_cod_fee,
          p.category_id AS p_category_id,
+         cat.name AS p_category_name,
          pv.id AS v_id,
          pv.name AS v_name,
          pv.sku AS v_sku,
@@ -260,6 +263,7 @@ export async function createCheckoutAttemptFromCart(
          ) AS fallback_image
        FROM cart_items ci
        INNER JOIN products p ON ci.product_id = p.id
+       LEFT JOIN categories cat ON p.category_id = cat.id
        LEFT JOIN product_variants pv ON ci.variant_id = pv.id
        LEFT JOIN product_colors pc ON ci.color_id = pc.id
        WHERE ci.cart_id = ?
@@ -375,7 +379,15 @@ export async function createCheckoutAttemptFromCart(
         itemName = `${row.p_name} (${row.c_name})`;
       } else {
         unitPrice = Number(row.p_price || 0);
-        effectiveStock = Number(row.p_stock ?? 0);
+        const [prodResRows]: any = await conn.execute(
+          `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+           FROM stock_reservations
+           WHERE product_id = ? AND color_id IS NULL AND variant_id IS NULL
+             AND status = 'active' AND expires_at > NOW()`,
+          [row.product_id]
+        );
+        const prodReserved = Number(prodResRows?.[0]?.reserved_qty || 0);
+        effectiveStock = Math.max(0, Number(row.p_stock ?? 0) - prodReserved);
       }
 
       const quantity = Number(row.quantity);
@@ -438,6 +450,32 @@ export async function createCheckoutAttemptFromCart(
           variantId: null,
           quantity,
         });
+      } else {
+        const [pLock]: any = await conn.execute(
+          "SELECT stock_quantity FROM products WHERE id = ? FOR UPDATE",
+          [row.product_id]
+        );
+        const [resLock]: any = await conn.execute(
+          `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+           FROM stock_reservations
+           WHERE product_id = ? AND color_id IS NULL AND variant_id IS NULL
+             AND status = 'active' AND expires_at > NOW()`,
+          [row.product_id]
+        );
+        const lockedStock = Number(pLock?.[0]?.stock_quantity ?? 0);
+        const reservedStock = Number(resLock?.[0]?.reserved_qty ?? 0);
+        if (quantity > (lockedStock - reservedStock)) {
+          throw new CheckoutAttemptError(
+            `Insufficient available stock for "${itemName}". Another customer just reserved the last units.`,
+            409
+          );
+        }
+        pendingReservations.push({
+          productId: row.product_id,
+          colorId: null,
+          variantId: null,
+          quantity,
+        });
       }
 
       let discountAmountPerUnit = 0;
@@ -461,6 +499,8 @@ export async function createCheckoutAttemptFromCart(
       preparedItems.push({
         id: crypto.randomUUID(),
         productId: row.product_id,
+        productSlug: row.p_slug || undefined,
+        categoryName: row.p_category_name || "3D Printing",
         variantId: row.variant_id || null,
         colorId: (hasColors && row.color_id) ? row.color_id : null,
         productName: row.p_name,
@@ -479,6 +519,7 @@ export async function createCheckoutAttemptFromCart(
             ? row.p_cod_enabled
             : 1
         ),
+        codFee: row.p_cod_fee != null ? Number(row.p_cod_fee) : undefined,
       });
     }
 
@@ -578,172 +619,201 @@ export async function createCheckoutAttemptFromCart(
 }
 
 /**
- * Creates an authoritative Buy Now checkout attempt without modifying, converting, or clearing the customer's cart.
+ * Evaluates server-authoritative item pricing, active discounts, stock, and COD eligibility
+ * for direct-purchase (Buy Now) items inside an active MySQL transaction.
  */
-export async function createBuyNowCheckoutAttempt(
-  userId: string,
-  shippingInput: CreateOrderInput,
-  items: BuyNowItemInput[]
-): Promise<CheckoutAttemptRecord> {
-  const cleanUserId = validateId(userId, "User ID");
-  const validatedAddress = validateShippingAddress(shippingInput);
-
-  if (!Array.isArray(items) || items.length === 0) {
-    throw new CheckoutAttemptError("At least one item is required for Buy Now", 400);
+async function evaluateBuyNowItemsInTx(
+  conn: PoolConnection,
+  items: BuyNowItemInput[],
+  options: {
+    now: Date;
+    reserveStock: boolean;
+    excludeAttemptId?: string | null;
   }
+): Promise<{
+  preparedItems: any[];
+  pendingReservations: Array<{
+    productId: string;
+    colorId: string | null;
+    variantId: string | null;
+    quantity: number;
+  }>;
+  orderSubtotal: number;
+  orderDiscountTotal: number;
+}> {
+  const { now, reserveStock, excludeAttemptId } = options;
+  let orderSubtotal = 0;
+  let orderDiscountTotal = 0;
+  const preparedItems: any[] = [];
+  const pendingReservations: Array<{
+    productId: string;
+    colorId: string | null;
+    variantId: string | null;
+    quantity: number;
+  }> = [];
 
-  const attemptRecord = await withTransaction(async (conn) => {
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + ATTEMPT_EXPIRY_MINUTES * 60 * 1000);
-    const attemptId = crypto.randomUUID();
-    let orderSubtotal = 0;
-    let orderDiscountTotal = 0;
-    const preparedItems: any[] = [];
-    const pendingReservations: Array<{
-      productId: string;
-      colorId: string | null;
-      variantId: string | null;
-      quantity: number;
-    }> = [];
+  for (const itemInput of items) {
+    const cleanProductId = validateId(itemInput.productId, "Product ID");
+    const cleanColorId = itemInput.colorId ? validateId(itemInput.colorId, "Color ID") : null;
+    const cleanVariantId = itemInput.variantId ? validateId(itemInput.variantId, "Variant ID") : null;
+    const quantity = Math.floor(Number(itemInput.quantity));
 
-    for (const itemInput of items) {
-      const cleanProductId = validateId(itemInput.productId, "Product ID");
-      const cleanColorId = itemInput.colorId ? validateId(itemInput.colorId, "Color ID") : null;
-      const cleanVariantId = itemInput.variantId ? validateId(itemInput.variantId, "Variant ID") : null;
-      const quantity = Math.floor(Number(itemInput.quantity));
+    if (isNaN(quantity) || quantity < 1) {
+      throw new CheckoutAttemptError("Quantity must be a positive integer", 400);
+    }
+    if (quantity > 10) {
+      throw new CheckoutAttemptError("Maximum 10 units allowed per item/color", 400);
+    }
 
-      if (isNaN(quantity) || quantity < 1) {
-        throw new CheckoutAttemptError("Quantity must be a positive integer", 400);
-      }
-      if (quantity > 10) {
-        throw new CheckoutAttemptError("Maximum 10 units allowed per item/color", 400);
-      }
+    const [productRows]: any = await conn.execute(
+      `SELECT p.id, p.name, p.slug, p.price, p.stock_quantity, p.is_active, p.has_colors,
+              p.cod_enabled, p.cod_fee, c.name AS category_name
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       WHERE p.id = ?
+       LIMIT 1`,
+      [cleanProductId]
+    );
+    if (!productRows || productRows.length === 0) {
+      throw new CheckoutAttemptError("Product not found", 404);
+    }
+    const product = productRows[0];
+    const isProductActive = Boolean(product.is_active === 1 || product.is_active === true);
+    if (!isProductActive) {
+      throw new CheckoutAttemptError(`Product "${product.name}" is no longer available`, 400);
+    }
 
-      // Query product
-      const [productRows]: any = await conn.execute(
-        "SELECT id, name, price, stock_quantity, is_active, has_colors, cod_enabled FROM products WHERE id = ? LIMIT 1",
-        [cleanProductId]
+    const hasColors = Boolean(product.has_colors === 1 || product.has_colors === true);
+    let unitPrice = 0;
+    let effectiveStock = 0;
+    let itemName = product.name;
+    let colorRecord: any = null;
+    let variantRecord: any = null;
+    let resolvedColorId = cleanColorId;
+
+    const [activeVarCountRows]: any = await conn.execute(
+      `SELECT COUNT(*) AS cnt FROM product_variants WHERE product_id = ? AND is_active = 1`,
+      [cleanProductId]
+    );
+    const hasActiveVariants = Number(activeVarCountRows?.[0]?.cnt || 0) > 0;
+    if (hasActiveVariants && !cleanVariantId) {
+      throw new CheckoutAttemptError(`Please select a size or option for product "${product.name}"`, 400);
+    }
+
+    if (cleanVariantId) {
+      const [variantRows]: any = await conn.execute(
+        "SELECT id, product_id, color_id, size_name, name, sku, price, stock_quantity, is_active FROM product_variants WHERE id = ? LIMIT 1",
+        [cleanVariantId]
       );
-      if (!productRows || productRows.length === 0) {
-        throw new CheckoutAttemptError("Product not found", 404);
+      if (!variantRows || variantRows.length === 0 || variantRows[0].product_id !== cleanProductId) {
+        throw new CheckoutAttemptError(`Selected variant does not belong to product "${product.name}"`, 400);
       }
-      const product = productRows[0];
-      const isProductActive = Boolean(product.is_active === 1 || product.is_active === true);
-      if (!isProductActive) {
-        throw new CheckoutAttemptError(`Product "${product.name}" is no longer available`, 400);
+      variantRecord = variantRows[0];
+      const isVariantActive = Boolean(variantRecord.is_active === 1 || variantRecord.is_active === true);
+      if (!isVariantActive) {
+        throw new CheckoutAttemptError(`Variant "${variantRecord.name}" is currently inactive`, 400);
       }
-
-      const hasColors = Boolean(product.has_colors === 1 || product.has_colors === true);
-      let unitPrice = 0;
-      let effectiveStock = 0;
-      let itemName = product.name;
-      let colorRecord: any = null;
-      let variantRecord: any = null;
-      let resolvedColorId = cleanColorId;
-
-      if (cleanVariantId) {
-        const [variantRows]: any = await conn.execute(
-          "SELECT id, product_id, color_id, size_name, name, sku, price, stock_quantity, is_active FROM product_variants WHERE id = ? LIMIT 1",
-          [cleanVariantId]
-        );
-        if (!variantRows || variantRows.length === 0 || variantRows[0].product_id !== cleanProductId) {
-          throw new CheckoutAttemptError(`Selected variant does not belong to product "${product.name}"`, 400);
+      if (variantRecord.color_id) {
+        if (resolvedColorId && resolvedColorId !== variantRecord.color_id) {
+          throw new CheckoutAttemptError(`Selected variant does not match the chosen color`, 400);
         }
-        variantRecord = variantRows[0];
-        const isVariantActive = Boolean(variantRecord.is_active === 1 || variantRecord.is_active === true);
-        if (!isVariantActive) {
-          throw new CheckoutAttemptError(`Variant "${variantRecord.name}" is currently inactive`, 400);
-        }
-        if (variantRecord.color_id) {
-          if (resolvedColorId && resolvedColorId !== variantRecord.color_id) {
-            throw new CheckoutAttemptError(`Selected variant does not match the chosen color`, 400);
-          }
-          resolvedColorId = variantRecord.color_id;
-        }
+        resolvedColorId = variantRecord.color_id;
       }
+    }
 
-      if (hasColors || resolvedColorId) {
-        if (!resolvedColorId) {
-          throw new CheckoutAttemptError(`Please select a color for product "${product.name}"`, 400);
-        }
-        const [colorRows]: any = await conn.execute(
-          "SELECT id, product_id, name, slug, hex, sku, stock, reserved_stock, price_override, is_active FROM product_colors WHERE id = ? LIMIT 1",
-          [resolvedColorId]
-        );
-        if (!colorRows || colorRows.length === 0 || colorRows[0].product_id !== cleanProductId) {
-          throw new CheckoutAttemptError(`Selected color does not belong to product "${product.name}"`, 400);
-        }
-        colorRecord = colorRows[0];
-        const isColorActive = Boolean(colorRecord.is_active === 1 || colorRecord.is_active === true);
-        if (!isColorActive) {
-          throw new CheckoutAttemptError(`Color "${colorRecord.name}" is currently inactive`, 400);
-        }
+    if (hasColors || resolvedColorId) {
+      if (!resolvedColorId) {
+        throw new CheckoutAttemptError(`Please select a color for product "${product.name}"`, 400);
       }
-
-      unitPrice = resolveAuthoritativeUnitPrice({
-        productPrice: product.price,
-        colorPriceOverride: colorRecord?.price_override,
-        variantPrice: variantRecord?.price,
-      });
-
-      if (variantRecord) {
-        const [varResRows]: any = await conn.execute(
-          `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
-           FROM stock_reservations
-           WHERE variant_id = ? AND status = 'active' AND expires_at > NOW()`,
-          [variantRecord.id]
-        );
-        const variantReservedStock = Number(varResRows?.[0]?.reserved_qty || 0);
-        effectiveStock = Math.max(0, Number(variantRecord.stock_quantity ?? 0) - variantReservedStock);
-        itemName = colorRecord
-          ? `${product.name} (${colorRecord.name} / ${variantRecord.size_name || variantRecord.name})`
-          : `${product.name} (${variantRecord.name})`;
-      } else if (colorRecord) {
-        effectiveStock = Math.max(0, Number(colorRecord.stock ?? 0) - Number(colorRecord.reserved_stock ?? 0));
-        itemName = `${product.name} (${colorRecord.name})`;
-      } else {
-        effectiveStock = Number(product.stock_quantity ?? 0);
+      const [colorRows]: any = await conn.execute(
+        "SELECT id, product_id, name, slug, hex, sku, stock, reserved_stock, price_override, is_active FROM product_colors WHERE id = ? LIMIT 1",
+        [resolvedColorId]
+      );
+      if (!colorRows || colorRows.length === 0 || colorRows[0].product_id !== cleanProductId) {
+        throw new CheckoutAttemptError(`Selected color does not belong to product "${product.name}"`, 400);
       }
+      colorRecord = colorRows[0];
+      const isColorActive = Boolean(colorRecord.is_active === 1 || colorRecord.is_active === true);
+      if (!isColorActive) {
+        throw new CheckoutAttemptError(`Color "${colorRecord.name}" is currently inactive`, 400);
+      }
+    }
+
+    unitPrice = resolveAuthoritativeUnitPrice({
+      productPrice: product.price,
+      colorPriceOverride: colorRecord?.price_override,
+      variantPrice: variantRecord?.price,
+    });
+
+    if (variantRecord) {
+      const [vLock]: any = await conn.execute(
+        "SELECT stock_quantity FROM product_variants WHERE id = ? FOR UPDATE",
+        [variantRecord.id]
+      );
+      const [varResRows]: any = await conn.execute(
+        excludeAttemptId
+          ? `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+             FROM stock_reservations
+             WHERE variant_id = ? AND status = 'active' AND expires_at > NOW() AND attempt_id != ?`
+          : `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+             FROM stock_reservations
+             WHERE variant_id = ? AND status = 'active' AND expires_at > NOW()`,
+        excludeAttemptId ? [variantRecord.id, excludeAttemptId] : [variantRecord.id]
+      );
+      const lockedStock = Number(vLock?.[0]?.stock_quantity ?? variantRecord.stock_quantity ?? 0);
+      const variantReservedStock = Number(varResRows?.[0]?.reserved_qty || 0);
+      effectiveStock = Math.max(0, lockedStock - variantReservedStock);
+      itemName = colorRecord
+        ? `${product.name} (${colorRecord.name} / ${variantRecord.size_name || variantRecord.name})`
+        : `${product.name} (${variantRecord.name})`;
 
       if (quantity > effectiveStock) {
         throw new CheckoutAttemptError(
           `Insufficient stock for "${itemName}": requested ${quantity}, only ${effectiveStock} available`,
-          400
+          reserveStock ? 409 : 400
         );
       }
-
-      // Reserve stock atomically
-      if (variantRecord) {
-        const [vLock]: any = await conn.execute(
-          "SELECT stock_quantity FROM product_variants WHERE id = ? FOR UPDATE",
-          [variantRecord.id]
-        );
-        const [resLock]: any = await conn.execute(
-          `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
-           FROM stock_reservations
-           WHERE variant_id = ? AND status = 'active' AND expires_at > NOW()`,
-          [variantRecord.id]
-        );
-        const lockedStock = Number(vLock?.[0]?.stock_quantity ?? 0);
-        const reservedStock = Number(resLock?.[0]?.reserved_qty ?? 0);
-        if (quantity > (lockedStock - reservedStock)) {
-          throw new CheckoutAttemptError(
-            `Insufficient available stock for "${itemName}". Another customer just reserved the last units.`,
-            409
-          );
-        }
+      if (reserveStock) {
         pendingReservations.push({
           productId: cleanProductId,
           colorId: resolvedColorId || null,
           variantId: variantRecord.id,
           quantity,
         });
-      } else if (hasColors && resolvedColorId) {
+      }
+    } else if (colorRecord) {
+      const [cLock]: any = await conn.execute(
+        "SELECT stock, reserved_stock, is_active FROM product_colors WHERE id = ? FOR UPDATE",
+        [colorRecord.id]
+      );
+      let selfColorReserved = 0;
+      if (excludeAttemptId) {
+        const [selfResRows]: any = await conn.execute(
+          `SELECT COALESCE(SUM(quantity), 0) AS self_qty
+           FROM stock_reservations
+           WHERE attempt_id = ? AND color_id = ? AND variant_id IS NULL AND status = 'active' AND expires_at > NOW()`,
+          [excludeAttemptId, colorRecord.id]
+        );
+        selfColorReserved = Number(selfResRows?.[0]?.self_qty || 0);
+      }
+      const cStock = Number(cLock?.[0]?.stock ?? colorRecord.stock ?? 0);
+      const cReserved = Math.max(0, Number(cLock?.[0]?.reserved_stock ?? colorRecord.reserved_stock ?? 0) - selfColorReserved);
+      effectiveStock = Math.max(0, cStock - cReserved);
+      itemName = `${product.name} (${colorRecord.name})`;
+
+      if (quantity > effectiveStock) {
+        throw new CheckoutAttemptError(
+          `Insufficient stock for "${itemName}": requested ${quantity}, only ${effectiveStock} available`,
+          reserveStock ? 409 : 400
+        );
+      }
+
+      if (reserveStock) {
         const [resResult]: any = await conn.execute(
           `UPDATE product_colors
            SET reserved_stock = reserved_stock + ?, updated_at = NOW()
            WHERE id = ? AND is_active = 1 AND (stock - reserved_stock) >= ?`,
-          [quantity, resolvedColorId, quantity]
+          [quantity, colorRecord.id, quantity]
         );
         if (resResult.affectedRows === 0) {
           throw new CheckoutAttemptError(
@@ -753,92 +823,227 @@ export async function createBuyNowCheckoutAttempt(
         }
         pendingReservations.push({
           productId: cleanProductId,
-          colorId: resolvedColorId,
+          colorId: colorRecord.id,
           variantId: null,
           quantity,
         });
       }
+    } else {
+      const [pLock]: any = await conn.execute(
+        "SELECT stock_quantity FROM products WHERE id = ? FOR UPDATE",
+        [cleanProductId]
+      );
+      const [prodResRows]: any = await conn.execute(
+        excludeAttemptId
+          ? `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+             FROM stock_reservations
+             WHERE product_id = ? AND color_id IS NULL AND variant_id IS NULL
+               AND status = 'active' AND expires_at > NOW() AND attempt_id != ?`
+          : `SELECT COALESCE(SUM(quantity), 0) AS reserved_qty
+             FROM stock_reservations
+             WHERE product_id = ? AND color_id IS NULL AND variant_id IS NULL
+               AND status = 'active' AND expires_at > NOW()`,
+        excludeAttemptId ? [cleanProductId, excludeAttemptId] : [cleanProductId]
+      );
+      const lockedStock = Number(pLock?.[0]?.stock_quantity ?? product.stock_quantity ?? 0);
+      const prodReserved = Number(prodResRows?.[0]?.reserved_qty || 0);
+      effectiveStock = Math.max(0, lockedStock - prodReserved);
 
-      // Query product images
-      let imageUrl = "/product-samples/1.jpeg";
-      if (resolvedColorId) {
-        const [imgRows]: any = await conn.execute(
-          `SELECT storage_path FROM product_images
-           WHERE product_id = ? AND (color_id = ? OR color_id IS NULL)
-           ORDER BY (CASE WHEN color_id = ? THEN 0 ELSE 1 END), sort_order ASC
-           LIMIT 1`,
-          [cleanProductId, resolvedColorId, resolvedColorId]
+      if (quantity > effectiveStock) {
+        throw new CheckoutAttemptError(
+          `Insufficient stock for "${itemName}": requested ${quantity}, only ${effectiveStock} available`,
+          reserveStock ? 409 : 400
         );
-        if (imgRows && imgRows.length > 0) {
-          imageUrl = imgRows[0].storage_path;
-        }
-      } else {
-        const [imgRows]: any = await conn.execute(
-          `SELECT storage_path FROM product_images WHERE product_id = ? ORDER BY sort_order ASC LIMIT 1`,
-          [cleanProductId]
-        );
-        if (imgRows && imgRows.length > 0) {
-          imageUrl = imgRows[0].storage_path;
-        }
       }
 
-      let discountAmountPerUnit = 0;
-      try {
-        const discountResult = await getApplicableDiscountForProduct(cleanProductId, now);
-        if (discountResult && discountResult.discount) {
-          const calc = computeDiscountAmount(discountResult.discount, unitPrice);
-          discountAmountPerUnit = calc.discountAmount;
-        }
-      } catch {
-        discountAmountPerUnit = 0;
+      if (reserveStock) {
+        pendingReservations.push({
+          productId: cleanProductId,
+          colorId: null,
+          variantId: null,
+          quantity,
+        });
       }
-
-      const finalUnitPrice = Math.max(0, Math.round((unitPrice - discountAmountPerUnit) * 100) / 100);
-      const lineDiscount = Math.round(discountAmountPerUnit * quantity * 100) / 100;
-      const lineTotal = Math.round(finalUnitPrice * quantity * 100) / 100;
-
-      orderSubtotal += Math.round(unitPrice * quantity * 100) / 100;
-      orderDiscountTotal += lineDiscount;
-
-      preparedItems.push({
-        id: crypto.randomUUID(),
-        productId: cleanProductId,
-        variantId: variantRecord ? variantRecord.id : null,
-        colorId: resolvedColorId || null,
-        productName: product.name,
-        variantName: variantRecord ? (variantRecord.size_name || variantRecord.name) : null,
-        colorName: colorRecord ? colorRecord.name : null,
-        colorHex: colorRecord ? colorRecord.hex : null,
-        sku: variantRecord?.sku || colorRecord?.sku || null,
-        imageUrl,
-        unitPrice,
-        quantity,
-        discountAmountPerUnit,
-        lineDiscount,
-        lineTotal,
-        codEnabled: Boolean(
-          product.cod_enabled !== undefined && product.cod_enabled !== null
-            ? product.cod_enabled
-            : 1
-        ),
-      });
     }
 
-    orderSubtotal = Math.round(orderSubtotal * 100) / 100;
-    orderDiscountTotal = Math.round(orderDiscountTotal * 100) / 100;
+    // Query product images
+    let imageUrl = "/product-samples/1.jpeg";
+    if (resolvedColorId) {
+      const [imgRows]: any = await conn.execute(
+        `SELECT storage_path FROM product_images
+         WHERE product_id = ? AND (color_id = ? OR color_id IS NULL)
+         ORDER BY (CASE WHEN color_id = ? THEN 0 ELSE 1 END), sort_order ASC
+         LIMIT 1`,
+        [cleanProductId, resolvedColorId, resolvedColorId]
+      );
+      if (imgRows && imgRows.length > 0) {
+        imageUrl = imgRows[0].storage_path;
+      }
+    } else {
+      const [imgRows]: any = await conn.execute(
+        `SELECT storage_path FROM product_images WHERE product_id = ? ORDER BY sort_order ASC LIMIT 1`,
+        [cleanProductId]
+      );
+      if (imgRows && imgRows.length > 0) {
+        imageUrl = imgRows[0].storage_path;
+      }
+    }
+
+    let discountAmountPerUnit = 0;
+    try {
+      const discountResult = await getApplicableDiscountForProduct(cleanProductId, now);
+      if (discountResult && discountResult.discount) {
+        const calc = computeDiscountAmount(discountResult.discount, unitPrice);
+        discountAmountPerUnit = calc.discountAmount;
+      }
+    } catch {
+      discountAmountPerUnit = 0;
+    }
+
+    const finalUnitPrice = Math.max(0, Math.round((unitPrice - discountAmountPerUnit) * 100) / 100);
+    const lineDiscount = Math.round(discountAmountPerUnit * quantity * 100) / 100;
+    const lineTotal = Math.round(finalUnitPrice * quantity * 100) / 100;
+
+    orderSubtotal += Math.round(unitPrice * quantity * 100) / 100;
+    orderDiscountTotal += lineDiscount;
+
+    preparedItems.push({
+      id: crypto.randomUUID(),
+      productId: cleanProductId,
+      productSlug: product.slug || undefined,
+      categoryName: product.category_name || "3D Printing",
+      variantId: variantRecord ? variantRecord.id : null,
+      colorId: resolvedColorId || null,
+      productName: product.name,
+      variantName: variantRecord ? (variantRecord.size_name || variantRecord.name) : null,
+      colorName: colorRecord ? colorRecord.name : null,
+      colorHex: colorRecord ? colorRecord.hex : null,
+      sku: variantRecord?.sku || colorRecord?.sku || null,
+      imageUrl,
+      unitPrice,
+      quantity,
+      discountAmountPerUnit,
+      lineDiscount,
+      lineTotal,
+      codEnabled: Boolean(
+        product.cod_enabled !== undefined && product.cod_enabled !== null
+          ? product.cod_enabled
+          : 1
+      ),
+      codFee: product.cod_fee != null ? Number(product.cod_fee) : undefined,
+    });
+  }
+
+  return {
+    preparedItems,
+    pendingReservations,
+    orderSubtotal: Math.round(orderSubtotal * 100) / 100,
+    orderDiscountTotal: Math.round(orderDiscountTotal * 100) / 100,
+  };
+}
+
+/**
+ * Evaluates authoritative subtotal, discounts, COD eligibility, and weight for Buy Now items.
+ */
+export async function evaluateBuyNowOrderPreview(items: BuyNowItemInput[]): Promise<{
+  preparedItems: any[];
+  orderSubtotal: number;
+  orderDiscountTotal: number;
+  netSubtotal: number;
+  totalWeightKg: number;
+  isCodEligible: boolean;
+  highestCodFee?: number;
+}> {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new CheckoutAttemptError("At least one item is required for Buy Now", 400);
+  }
+
+  const evalRes = await withTransaction((conn) =>
+    evaluateBuyNowItemsInTx(conn, items, { now: new Date(), reserveStock: false })
+  );
+
+  const netSubtotal = Math.max(
+    0,
+    Math.round((evalRes.orderSubtotal - evalRes.orderDiscountTotal) * 100) / 100
+  );
+  const totalWeightKg = Math.max(
+    0.5,
+    evalRes.preparedItems.reduce((w, it) => w + it.quantity * 0.3, 0)
+  );
+  const codFees = evalRes.preparedItems
+    .map((it) => it.codFee)
+    .filter((f): f is number => typeof f === "number" && !isNaN(f));
+
+  return {
+    ...evalRes,
+    netSubtotal,
+    totalWeightKg,
+    isCodEligible:
+      evalRes.preparedItems.length > 0 &&
+      evalRes.preparedItems.every((it) => it.codEnabled !== false),
+    highestCodFee: codFees.length > 0 ? Math.max(...codFees) : undefined,
+  };
+}
+
+/**
+ * Creates an authoritative Buy Now checkout attempt without modifying, converting, or clearing the customer's cart.
+ */
+export async function createBuyNowCheckoutAttempt(
+  userId: string,
+  shippingInput: CreateOrderInput | null | undefined,
+  items: BuyNowItemInput[]
+): Promise<CheckoutAttemptRecord> {
+  const cleanUserId = validateId(userId, "User ID");
+  const validatedAddress = shippingInput ? validateShippingAddress(shippingInput) : null;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new CheckoutAttemptError("At least one item is required for Buy Now", 400);
+  }
+
+  const attemptRecord = await withTransaction(async (conn) => {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ATTEMPT_EXPIRY_MINUTES * 60 * 1000);
+    const attemptId = crypto.randomUUID();
+
+    const { preparedItems, pendingReservations, orderSubtotal, orderDiscountTotal } =
+      await evaluateBuyNowItemsInTx(conn, items, {
+        now,
+        reserveStock: true,
+      });
 
     const storeSettings = await getStoreSettings();
     const netSubtotal = Math.max(0, Math.round((orderSubtotal - orderDiscountTotal) * 100) / 100);
-    const totalWeightKg = Math.max(0.5, preparedItems.reduce((w, it) => w + (it.quantity * 0.3), 0));
+    const totalWeightKg = Math.max(0.5, preparedItems.reduce((w, it) => w + it.quantity * 0.3, 0));
 
-    const shippingQuote = await getShippingQuote({
-      deliveryPincode: validatedAddress.shippingPostalCode,
-      subtotal: netSubtotal,
-      paymentMethod: "prepaid",
-      weightKg: totalWeightKg,
-    });
+    let shippingAmount = 0;
+    let shippingRateSource = "pending_address";
+    let shippingCourierName: string | null = null;
 
-    const shippingAmount = shippingQuote.finalCustomerShippingFee;
+    if (validatedAddress) {
+      const shippingQuote = await getShippingQuote({
+        deliveryPincode: validatedAddress.shippingPostalCode,
+        subtotal: netSubtotal,
+        paymentMethod: "prepaid",
+        weightKg: totalWeightKg,
+        cartItems: preparedItems,
+      });
+      if (!shippingQuote.serviceable) {
+        throw new CheckoutAttemptError(
+          "The delivery pincode is not serviceable by courier. Please change your delivery address.",
+          400
+        );
+      }
+      shippingAmount = shippingQuote.finalCustomerShippingFee;
+      shippingRateSource = shippingQuote.rateSource;
+      shippingCourierName = shippingQuote.courierName || null;
+    } else {
+      const freeThreshold = Number(storeSettings.freeShippingThreshold ?? 0);
+      shippingAmount =
+        freeThreshold > 0 && netSubtotal >= freeThreshold
+          ? 0
+          : Number(storeSettings.defaultShippingFee ?? 50);
+    }
+
     const totalAmount = Math.max(
       0,
       Math.round((netSubtotal + shippingAmount) * 100) / 100
@@ -854,8 +1059,8 @@ export async function createBuyNowCheckoutAttempt(
       discountAmount: orderDiscountTotal,
       shippingAmount,
       totalAmount,
-      shippingRateSource: shippingQuote.rateSource,
-      shippingCourierName: shippingQuote.courierName,
+      shippingRateSource,
+      shippingCourierName,
       isBuyNow: true,
       isCodEligible:
         preparedItems.length > 0 &&
@@ -918,6 +1123,143 @@ export async function createBuyNowCheckoutAttempt(
   });
 
   return attemptRecord;
+}
+
+/**
+ * Re-validates an existing unexpired Buy Now or cart checkout attempt against the customer's
+ * real validated delivery address, live product/variant/discount pricing, and shipping serviceability.
+ */
+export async function repriceAndSyncCheckoutAttempt(
+  attemptId: string,
+  userId: string,
+  shippingInput: CreateOrderInput
+): Promise<CheckoutAttemptRecord | null> {
+  const cleanAttemptId = validateId(attemptId, "Attempt ID");
+  const cleanUserId = validateId(userId, "User ID");
+  const validatedAddress = validateShippingAddress(shippingInput);
+
+  return await withTransaction(async (conn) => {
+    const [rows]: any = await conn.execute(
+      "SELECT * FROM checkout_attempts WHERE id = ? FOR UPDATE",
+      [cleanAttemptId]
+    );
+    if (!rows || rows.length === 0) {
+      return null;
+    }
+
+    const attempt = mapAttemptRow(rows[0]);
+    if (attempt.userId !== cleanUserId) {
+      throw new CheckoutAttemptError("Forbidden: Unauthorized checkout attempt access", 403);
+    }
+    if (attempt.status === "converted") {
+      throw new CheckoutAttemptError("This checkout has already been completed.", 409);
+    }
+    if (new Date(attempt.expiresAt) <= new Date() || attempt.status === "expired") {
+      return null;
+    }
+
+    const rawItems = Array.isArray(attempt.checkoutData?.items) ? attempt.checkoutData.items : [];
+    if (rawItems.length === 0) {
+      return null;
+    }
+
+    const [resRows]: any = await conn.execute(
+      `SELECT COUNT(*) AS activeCount
+       FROM stock_reservations
+       WHERE attempt_id = ? AND status = 'active' AND expires_at > NOW()`,
+      [cleanAttemptId]
+    );
+    const hasActiveReservations = Number(resRows?.[0]?.activeCount || 0) > 0;
+
+    if (!hasActiveReservations) {
+      return null;
+    }
+
+    const evalRes = await evaluateBuyNowItemsInTx(
+      conn,
+      rawItems.map((it: any) => ({
+        productId: it.productId,
+        colorId: it.colorId || null,
+        variantId: it.variantId || null,
+        quantity: Number(it.quantity || 1),
+      })),
+      {
+        now: new Date(),
+        reserveStock: false,
+        excludeAttemptId: cleanAttemptId,
+      }
+    );
+
+    const netSubtotal = Math.max(
+      0,
+      Math.round((evalRes.orderSubtotal - evalRes.orderDiscountTotal) * 100) / 100
+    );
+    const totalWeightKg = Math.max(
+      0.5,
+      evalRes.preparedItems.reduce((w, it) => w + it.quantity * 0.3, 0)
+    );
+
+    const shippingQuote = await getShippingQuote({
+      deliveryPincode: validatedAddress.shippingPostalCode,
+      subtotal: netSubtotal,
+      paymentMethod: "prepaid",
+      weightKg: totalWeightKg,
+      cartItems: evalRes.preparedItems,
+    });
+
+    if (!shippingQuote.serviceable) {
+      throw new CheckoutAttemptError(
+        "The delivery pincode is not serviceable by courier. Please change your delivery address.",
+        400
+      );
+    }
+
+    const shippingAmount = shippingQuote.finalCustomerShippingFee;
+    const totalAmount = Math.max(
+      0,
+      Math.round((netSubtotal + shippingAmount) * 100) / 100
+    );
+
+    const updatedCheckoutData = {
+      ...attempt.checkoutData,
+      shippingAddress: validatedAddress,
+      items: evalRes.preparedItems,
+      subtotal: evalRes.orderSubtotal,
+      discountAmount: evalRes.orderDiscountTotal,
+      shippingAmount,
+      totalAmount,
+      shippingRateSource: shippingQuote.rateSource,
+      shippingCourierName: shippingQuote.courierName || null,
+      isCodEligible:
+        evalRes.preparedItems.length > 0 &&
+        evalRes.preparedItems.every((it) => it.codEnabled !== false),
+    };
+
+    const amountChanged = Math.abs(attempt.amount - totalAmount) > 0.009;
+    await conn.execute(
+      `UPDATE checkout_attempts
+       SET status = 'pending',
+           amount = ?,
+           checkout_data = ?,
+           provider_order_id = ?,
+           updated_at = NOW()
+       WHERE id = ?`,
+      [
+        totalAmount,
+        JSON.stringify(updatedCheckoutData),
+        amountChanged ? null : attempt.providerOrderId,
+        cleanAttemptId,
+      ]
+    );
+
+    return {
+      ...attempt,
+      status: "pending",
+      amount: totalAmount,
+      providerOrderId: amountChanged ? null : attempt.providerOrderId,
+      checkoutData: updatedCheckoutData,
+    };
+  });
 }
 
 /**

@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { HeartIcon, CartIcon, CheckIcon } from "@/components/customer/Icons";
+import ShareProductButton from "@/components/customer/ShareProductButton";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import { useWishlist } from "@/context/WishlistContext";
@@ -16,6 +17,7 @@ export interface ProductCardInput extends CatalogAvailability {
   id: string;
   name: string;
   slug: string;
+  description?: string | null;
   price: number;
   compareAtPrice?: number | null;
   stockQuantity?: number;
@@ -151,25 +153,33 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
           )}
         </div>}
 
-        {/* Wishlist Button */}
-        <button
-          type="button"
-          onClick={handleWishlistClick}
-          aria-pressed={isWishlisted}
-          className="wishlist-toggle absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 z-10 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:scale-110 shadow-sm cursor-pointer"
-          style={{
-            background: isWishlisted ? "rgba(255,255,255,0.98)" : "rgba(255,255,255,0.92)",
-            backdropFilter: "blur(4px)",
-          }}
-          aria-label={isWishlisted ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`}
-        >
-          <HeartIcon
-            size={16}
-            style={{ color: isWishlisted ? "#C00707" : "var(--color-neutral-500)" }}
-            fill={isWishlisted ? "#C00707" : "none"}
-            stroke={isWishlisted ? "#C00707" : "currentColor"}
+        {/* Top-Right Overlay Actions: Wishlist & Share */}
+        <div className="absolute top-2.5 right-2.5 z-10 flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={handleWishlistClick}
+            aria-pressed={isWishlisted}
+            className="wishlist-toggle w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:scale-110 shadow-sm cursor-pointer"
+            style={{
+              background: isWishlisted ? "rgba(255,255,255,0.98)" : "rgba(255,255,255,0.92)",
+              backdropFilter: "blur(4px)",
+            }}
+            aria-label={isWishlisted ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`}
+          >
+            <HeartIcon
+              size={16}
+              style={{ color: isWishlisted ? "#C00707" : "var(--color-neutral-500)" }}
+              fill={isWishlisted ? "#C00707" : "none"}
+              stroke={isWishlisted ? "#C00707" : "currentColor"}
+            />
+          </button>
+          <ShareProductButton
+            productName={product.name}
+            productSlug={product.slug}
+            description={product.description}
+            variant="card-icon"
           />
-        </button>
+        </div>
       </div>
 
       {/* Product Info */}

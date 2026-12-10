@@ -8,7 +8,7 @@ import {
   linkGoogleSubjectToProfile,
   GOOGLE_STATE_COOKIE,
 } from "@/lib/server/google-oauth";
-import { createSessionToken, attachSessionCookie, getSessionCookieOptions } from "@/lib/server/auth";
+import { createSessionToken, attachSessionCookie } from "@/lib/server/auth";
 import { findProfileById } from "@/lib/server/profile";
 
 /**
@@ -80,6 +80,14 @@ export async function GET(request: Request): Promise<NextResponse> {
     console.error("[Google Callback] State mismatch — possible CSRF attempt");
     return loginError("invalid_state");
   }
+
+  const rawRedirect = cookies["dearr_oauth_redirect"]
+    ? decodeURIComponent(cookies["dearr_oauth_redirect"])
+    : "";
+  const safeRedirectPath =
+    rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
+      ? rawRedirect
+      : "/account";
 
   // ── 4. Clear the state cookie immediately ──────────────────────────────────
   const baseResponse = NextResponse.redirect(new URL("/account", baseUrl));
@@ -159,11 +167,19 @@ export async function GET(request: Request): Promise<NextResponse> {
       role: profile.role, // Role comes from DB — never from Google's token
     });
 
-    // ── 11. Redirect to /account with the session cookie ────────────────────
-    const redirectResponse = NextResponse.redirect(new URL("/account", baseUrl));
+    // ── 11. Redirect to saved destination (or /account) with the session cookie ───
+    const redirectResponse = NextResponse.redirect(new URL(safeRedirectPath, baseUrl));
 
-    // Clear state cookie
+    // Clear state & redirect cookies
     redirectResponse.cookies.set(GOOGLE_STATE_COOKIE, "", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+      expires: new Date(0),
+    });
+    redirectResponse.cookies.set("dearr_oauth_redirect", "", {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",

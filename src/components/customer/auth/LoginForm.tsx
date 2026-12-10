@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
@@ -27,6 +27,15 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
 export function LoginForm({ oauthError }: { oauthError?: string | null }) {
   const router = useRouter();
   const { login } = useAuth();
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
@@ -74,15 +83,21 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
           typeof window !== "undefined"
             ? new URLSearchParams(window.location.search).get("redirect")
             : null;
-        const destination =
+        const safeRedirect =
           redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
             ? redirectParam
-            : "/account";
+            : null;
+        const destination = safeRedirect || "/account";
 
-        setTimeout(() => {
+        if (redirectTimerRef.current) {
+          clearTimeout(redirectTimerRef.current);
+        }
+        redirectTimerRef.current = setTimeout(() => {
           router.push(destination);
-          router.refresh();
-        }, 800);
+          if (!safeRedirect) {
+            router.refresh();
+          }
+        }, 50);
       }
     } catch {
       setSimulatedFeedback("Unable to reach the server. Please try again.");
@@ -190,6 +205,14 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
           href="/api/auth/google"
           id="google-signin-btn"
           aria-label="Continue with Google"
+          onClick={(e) => {
+            if (typeof window === "undefined" || isLoading) return;
+            const redir = new URLSearchParams(window.location.search).get("redirect");
+            if (redir && redir.startsWith("/") && !redir.startsWith("//")) {
+              e.preventDefault();
+              window.location.href = `/api/auth/google?redirect=${encodeURIComponent(redir)}`;
+            }
+          }}
           className={`w-full h-12 rounded-input border border-neutral-300 bg-surface hover:bg-neutral-100/60 active:scale-98 transition-all flex items-center justify-center gap-3 text-sm font-medium text-neutral-900 focus-visible:outline-2 focus-visible:outline-primary ${isLoading ? "pointer-events-none opacity-60" : ""}`}
         >
           <GoogleIcon size={18} />
@@ -237,6 +260,14 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
           Don&apos;t have an account?{" "}
           <Link
             href="/signup"
+            onClick={(e) => {
+              if (typeof window === "undefined") return;
+              const redir = new URLSearchParams(window.location.search).get("redirect");
+              if (redir && redir.startsWith("/") && !redir.startsWith("//")) {
+                e.preventDefault();
+                router.push(`/signup?redirect=${encodeURIComponent(redir)}`);
+              }
+            }}
             className="font-semibold text-neutral-900 hover:text-primary transition-colors underline focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
           >
             Sign up

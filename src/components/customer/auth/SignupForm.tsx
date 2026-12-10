@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
@@ -19,6 +19,15 @@ interface SignupErrors {
 export function SignupForm() {
   const router = useRouter();
   const { signup } = useAuth();
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -91,10 +100,25 @@ export function SignupForm() {
         }
       } else {
         setSimulatedFeedback("Account created successfully! Redirecting...");
-        setTimeout(() => {
-          router.push("/account");
-          router.refresh();
-        }, 800);
+        const redirectParam =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("redirect")
+            : null;
+        const safeRedirect =
+          redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
+            ? redirectParam
+            : null;
+        const destination = safeRedirect || "/account";
+
+        if (redirectTimerRef.current) {
+          clearTimeout(redirectTimerRef.current);
+        }
+        redirectTimerRef.current = setTimeout(() => {
+          router.push(destination);
+          if (!safeRedirect) {
+            router.refresh();
+          }
+        }, 50);
       }
     } catch {
       setSimulatedFeedback("Unable to reach the server. Please try again.");
@@ -354,6 +378,14 @@ export function SignupForm() {
           Already have an account?{" "}
           <Link
             href="/login"
+            onClick={(e) => {
+              if (typeof window === "undefined") return;
+              const redir = new URLSearchParams(window.location.search).get("redirect");
+              if (redir && redir.startsWith("/") && !redir.startsWith("//")) {
+                e.preventDefault();
+                router.push(`/login?redirect=${encodeURIComponent(redir)}`);
+              }
+            }}
             className="font-semibold text-neutral-900 hover:text-primary transition-colors underline focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
           >
             Log in

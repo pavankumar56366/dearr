@@ -50,7 +50,9 @@ export function SearchOverlay({
           }
           const mapped = distinct.slice(0, 4).map((p: any) => ({
             id: p.id,
+            slug: p.slug,
             title: p.name,
+            description: p.description || null,
             ctaText: "view creation →",
             category: p.category?.name || "3D Printing",
             href: `/product/${p.slug}`,

@@ -17,6 +17,8 @@ interface ProductVariantsProps {
   onSelectVariant: (variantId: string) => void;
   disabled?: boolean;
   label?: string;
+  hasError?: boolean;
+  errorMessage?: string | null;
 }
 
 /**
@@ -32,6 +34,8 @@ export default function ProductVariants({
   onSelectVariant,
   disabled = false,
   label = "Select Option",
+  hasError = false,
+  errorMessage = null,
 }: ProductVariantsProps) {
   // If product does not have variants defined, render nothing
   if (!variants || variants.length === 0) {
@@ -39,10 +43,14 @@ export default function ProductVariants({
   }
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div
+      className={`flex flex-col gap-2.5 rounded-2xl transition-all ${
+        hasError ? "p-3 -m-1 bg-red-50/60 ring-2 ring-error/80" : ""
+      }`}
+    >
       <label
         className="text-xs font-bold uppercase tracking-wider"
-        style={{ color: "var(--color-neutral-700)" }}
+        style={{ color: hasError ? "var(--color-error)" : "var(--color-neutral-700)" }}
       >
         {label}
       </label>
@@ -51,6 +59,7 @@ export default function ProductVariants({
         className="flex flex-wrap gap-2"
         role="radiogroup"
         aria-label={label}
+        aria-invalid={hasError}
       >
         {variants.map((v) => {
           const isSelected = selectedVariantId === v.id;
@@ -109,6 +118,11 @@ export default function ProductVariants({
           );
         })}
       </div>
+      {hasError && errorMessage && (
+        <p role="alert" className="text-xs font-semibold" style={{ color: "var(--color-error)" }}>
+          {errorMessage}
+        </p>
+      )}
     </div>
   );
 }

@@ -309,6 +309,8 @@ export {
   createCheckoutAttempt,
   createCheckoutAttemptFromCart,
   createBuyNowCheckoutAttempt,
+  repriceAndSyncCheckoutAttempt,
+  evaluateBuyNowOrderPreview,
   releaseCheckoutAttemptReservations,
   finalizeOrderFromAttempt,
   getCheckoutAttemptById,
