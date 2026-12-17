@@ -492,3 +492,81 @@ a {
     }
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Home hero banner (src/components/customer/home/HomeBanner.tsx)
+   Static styles apply always; motion only without reduced-motion preference.
+   --------------------------------------------------------------------------- */
+.home-banner-sparkle {
+  position: absolute;
+  translate: -50% -50%;
+  background: currentColor;
+  clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.home-banner-cta {
+  overflow: hidden;
+  transition: box-shadow 200ms ease, translate 200ms ease;
+}
+
+.home-banner:focus-visible .home-banner-cta {
+  box-shadow: 0 0 0 3px #fff, 0 0 0 6px #ee6b6e;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Entrance: soft fade + settle. */
+  .home-banner {
+    animation: home-banner-in 700ms cubic-bezier(.2, .7, .3, 1) both;
+  }
+  .home-banner-image {
+    transition: scale 900ms cubic-bezier(.2, .7, .3, 1);
+  }
+
+  /* Twinkling sparkles. */
+  .home-banner-sparkle {
+    animation: home-banner-twinkle 3.2s ease-in-out infinite both;
+  }
+
+  /* Shimmer sweep across the painted button every few seconds. */
+  .home-banner-cta::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.55) 50%, transparent 70%);
+    translate: -120% 0;
+    animation: home-banner-shimmer 4s ease-in-out 1.2s infinite;
+  }
+
+  /* Gentle attention pulse around the button. */
+  .home-banner-cta {
+    animation: home-banner-pulse 2.8s ease-out 1s infinite;
+  }
+
+  @keyframes home-banner-in {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes home-banner-twinkle {
+    0%, 100% { opacity: 0; scale: 0.4; rotate: 0deg; }
+    45%, 55% { opacity: 0.95; scale: 1; rotate: 45deg; }
+  }
+  @keyframes home-banner-shimmer {
+    0% { translate: -120% 0; }
+    35%, 100% { translate: 120% 0; }
+  }
+  @keyframes home-banner-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(238, 107, 110, 0.45); }
+    70%, 100% { box-shadow: 0 0 0 clamp(6px, 1.2vw, 14px) rgba(238, 107, 110, 0); }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .home-banner:hover .home-banner-image { scale: 1.025; }
+  .home-banner:hover .home-banner-cta {
+    translate: 0 -2px;
+    animation-play-state: paused;
+    box-shadow: 0 8px 18px -6px rgba(91, 58, 41, 0.45);
+  }
+}

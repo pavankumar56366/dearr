@@ -4,6 +4,7 @@
  */
 
 export { default as HeroSection } from "./HeroSection";
+export { default as HomeBanner } from "./HomeBanner";
 export { default as CategoryChips } from "./CategoryChips";
 export { default as ProductCard } from "./ProductCard";
 export { default as ProductGrid } from "./ProductGrid";
