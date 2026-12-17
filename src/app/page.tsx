@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CategoryRail } from "@/components/customer/home/AutoRail";
 import Image from "next/image";
 import Link from "next/link";
-import { Footer, OurClientsSaySection, ProductCard } from "@/components/customer/home";
+import { Footer, HomeBanner, OurClientsSaySection, ProductCard } from "@/components/customer/home";
 import HomeStructuredData from "@/components/customer/home/HomeStructuredData";
 import {
   CollectionHero,
@@ -133,6 +133,7 @@ export default async function HomePage() {
     <main id="home-page">
       <div className="mx-auto max-w-6xl space-y-4 px-3 py-3 sm:space-y-6 sm:px-6">
         <h1 className="sr-only">Dearr 3D-printed gifts</h1>
+        <HomeBanner />
         <CollectionHero slides={slides} />
         {failed && (
           <p role="status" className="text-sm">
