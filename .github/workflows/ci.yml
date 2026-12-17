@@ -35,6 +35,14 @@ jobs:
       - name: TypeScript Check
         run: npx tsc --noEmit
 
+      # mysql2 >= 3.x refuses MySQL 8's default caching_sha2_password login over
+      # a non-TLS connection (PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED). Switch the
+      # throwaway CI root user to mysql_native_password so the test scripts can connect.
+      - name: Configure Test Database Login
+        run: |
+          mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -prootpassword -e \
+            "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY 'rootpassword'; FLUSH PRIVILEGES;"
+
       - name: Run Core Security & Regression Suites
         env:
           DB_HOST: 127.0.0.1
