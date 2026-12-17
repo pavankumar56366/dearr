@@ -22,7 +22,7 @@ export default function Footer({
   return (
     <footer
       id="site-footer"
-      className="w-full"
+      className="w-full pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-0"
       style={{
         background: "var(--color-neutral-900)",
         color: "rgba(255, 255, 255, 0.78)",
