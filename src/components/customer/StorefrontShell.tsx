@@ -53,7 +53,8 @@ export function StorefrontShell({ children }: StorefrontShellProps) {
       <WebMcpTools />
       {pathname === "/" && <AnnouncementStrip />}
       <CustomerHeader />
-      <div className="flex-1 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-0">{children}</div>
+      {/* Pages that end with the site footer move this mobile dock clearance into the footer itself, so the dark footer reaches the bottom edge. */}
+      <div className="flex-1 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-0 has-[#site-footer]:pb-0">{children}</div>
     </>
   );
 }
