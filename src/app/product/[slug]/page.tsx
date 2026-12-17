@@ -1,5 +1,6 @@
 import { cache, Suspense } from "react";
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { findProductBySlug, getRelatedProducts, type Product } from "@/lib/server";
 import {
   BRAND_OG_FALLBACK_HEIGHT,
@@ -157,6 +158,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
 
   let product: Product | null = null;
   let relatedProducts: Product[] = [];
+  let lookupFailed = false;
 
   try {
     product = await getCachedProduct(cleanSlug);
@@ -166,7 +168,18 @@ export default async function ProductPage({ params }: ProductPageProps) {
       relatedProducts = await getRelatedProducts(product.id, product.categoryId, 4);
     }
   } catch (err: unknown) {
+    lookupFailed = !product;
     console.error("[Product Page Server Error]", err);
+  }
+
+  // The lookup succeeded and there is no sellable product at this slug:
+  // render not-found.tsx, which makes Next.js add <meta name="robots"
+  // content="noindex"> so search engines drop the URL. (The HTTP status stays
+  // 200 because the root loading.tsx starts streaming before this runs.)
+  // If the database lookup itself failed, keep the soft message instead so a
+  // temporary outage never marks live products as permanently gone.
+  if (!lookupFailed && (!product || !product.isActive)) {
+    notFound();
   }
 
   if (!product || !product.isActive) {
