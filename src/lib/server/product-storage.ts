@@ -103,18 +103,25 @@ export function validateProductImage(
     );
   }
 
-  // If MIME type was declared by client, ensure it matches allowed types and does not contradict detected type
+  // If MIME type was declared by client, ensure it matches allowed types and magic-byte detection
   if (declaredMimeType) {
     const normalizedDeclared = declaredMimeType.toLowerCase().trim();
-    if (!ALLOWED_IMAGE_MIME_TYPES.includes(normalizedDeclared as any)) {
+    const effectiveDeclared = normalizedDeclared === "image/jpg" ? "image/jpeg" : normalizedDeclared;
+    if (!ALLOWED_IMAGE_MIME_TYPES.includes(effectiveDeclared as any)) {
       throw new StorageError(
         `Unsupported MIME type: '${declaredMimeType}'. Only JPEG, PNG, and WebP are allowed.`,
         400
       );
     }
+    if (effectiveDeclared !== detected.mimeType) {
+      throw new StorageError(
+        `Uploaded file content (${detected.mimeType}) does not match declared MIME type (${declaredMimeType}).`,
+        400
+      );
+    }
   }
 
-  // If original filename has an extension, verify it does not contain dangerous or mismatching extensions
+  // If original filename has an extension, verify it is allowed and matches the detected format
   if (originalFilename) {
     const ext = path.extname(originalFilename).toLowerCase();
     if (ext) {
@@ -122,6 +129,16 @@ export function validateProductImage(
       if (!allowedExts.includes(ext)) {
         throw new StorageError(
           `Unsupported file extension '${ext}'. Allowed extensions: .jpg, .jpeg, .png, .webp.`,
+          400
+        );
+      }
+      const extMatchesMime =
+        (detected.mimeType === "image/jpeg" && (ext === ".jpg" || ext === ".jpeg")) ||
+        (detected.mimeType === "image/png" && ext === ".png") ||
+        (detected.mimeType === "image/webp" && ext === ".webp");
+      if (!extMatchesMime) {
+        throw new StorageError(
+          `File extension '${ext}' does not match detected image type (${detected.mimeType}).`,
           400
         );
       }

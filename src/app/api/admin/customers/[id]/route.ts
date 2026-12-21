@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin, handleAuthError, assertSafeOrigin, jsonPrivate } from "@/lib/server";
 import { getAdminCustomerById, updateAdminCustomerRecord } from "@/lib/server/customer";
+import { safeDecodePathParam } from "@/lib/server/security-log";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,7 +17,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
   try {
     await requireAdmin();
     const { id } = await context.params;
-    const decodedId = decodeURIComponent(id);
+    const decodedId = safeDecodePathParam(id);
+    if (!decodedId || decodedId.length > 128) {
+      return NextResponse.json({ ok: false, error: "Invalid customer ID" }, { status: 400 });
+    }
 
     const customer = await getAdminCustomerById(decodedId);
     if (!customer) {
@@ -37,7 +41,10 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     assertSafeOrigin(request);
     await requireAdmin();
     const { id } = await context.params;
-    const decodedId = decodeURIComponent(id);
+    const decodedId = safeDecodePathParam(id);
+    if (!decodedId || decodedId.length > 128) {
+      return NextResponse.json({ ok: false, error: "Invalid customer ID" }, { status: 400 });
+    }
 
     let body: any;
     try {

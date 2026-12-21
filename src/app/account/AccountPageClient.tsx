@@ -14,6 +14,7 @@ export default function AccountPageClient() {
   const router = useRouter();
   const { user, isLoading, logout } = useAuth();
   const [orders, setOrders] = useState<DemoOrder[]>([]);
+  const [reviewCount, setReviewCount] = useState<number>(0);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
 
@@ -22,47 +23,70 @@ export default function AccountPageClient() {
   }, [user, isLoading, router]);
 
   useEffect(() => {
-    async function loadOrders() {
+    async function loadAccountData() {
       if (!user) return;
-      try {
-        const res = await fetch("/api/orders");
-        if (res.ok) {
-          const data = await res.json();
-          if (data.ok && Array.isArray(data.orders)) {
-            const mapped: DemoOrder[] = data.orders.map((o: any) => ({
-              id: o.id,
-              orderNumber: o.orderNumber,
-              status: o.status,
-              paymentStatus: o.paymentStatus,
-              paymentMethod: o.paymentStatus === "paid" ? "Razorpay (Paid)" : "Razorpay (Pending)",
-              subtotal: Number(o.subtotal || 0),
-              shippingAmount: Number(o.shippingAmount || 0),
-              discountAmount: Number(o.discountAmount || 0),
-              totalAmount: Number(o.totalAmount || 0),
-              currency: o.currency || "INR",
-              shippingFullName: o.customerName || user.fullName || "Customer",
-              shippingPhone: o.customerPhone || user.phone || "",
-              shippingEmail: user.email,
-              shippingAddressLine1: "",
-              shippingCity: "",
-              shippingState: "",
-              shippingPostalCode: "",
-              shippingCountry: "India",
-              createdAt: typeof o.createdAt === "string" ? o.createdAt : new Date(o.createdAt).toISOString(),
-              items: [],
-            }));
-            setOrders(mapped);
-            return;
+      const ordersPromise = (async () => {
+        try {
+          const res = await fetch("/api/orders");
+          if (res.ok) {
+            const data = await res.json();
+            if (data.ok && Array.isArray(data.orders)) {
+              const mapped: DemoOrder[] = data.orders.map((o: any) => ({
+                id: o.id,
+                orderNumber: o.orderNumber,
+                status: o.status,
+                paymentStatus: o.paymentStatus,
+                paymentMethod: o.paymentStatus === "paid" ? "Razorpay (Paid)" : "Razorpay (Pending)",
+                subtotal: Number(o.subtotal || 0),
+                shippingAmount: Number(o.shippingAmount || 0),
+                discountAmount: Number(o.discountAmount || 0),
+                totalAmount: Number(o.totalAmount || 0),
+                currency: o.currency || "INR",
+                shippingFullName: o.customerName || user.fullName || "Customer",
+                shippingPhone: o.customerPhone || user.phone || "",
+                shippingEmail: user.email,
+                shippingAddressLine1: "",
+                shippingCity: "",
+                shippingState: "",
+                shippingPostalCode: "",
+                shippingCountry: "India",
+                createdAt: typeof o.createdAt === "string" ? o.createdAt : new Date(o.createdAt).toISOString(),
+                items: [],
+              }));
+              setOrders(mapped);
+              return;
+            }
           }
+        } catch {
+          // network failure
         }
-      } catch {
-        // network failure
-      }
-      setOrders([]);
+        setOrders([]);
+      })();
+
+      const reviewsPromise = (async () => {
+        try {
+          const res = await fetch("/api/account/reviews", {
+            cache: "no-store",
+            credentials: "same-origin",
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.ok && Array.isArray(data.reviews)) {
+              setReviewCount(data.reviews.length);
+              return;
+            }
+          }
+        } catch {
+          // keep default 0
+        }
+        setReviewCount(0);
+      })();
+
+      await Promise.all([ordersPromise, reviewsPromise]);
     }
 
     if (user) {
-      loadOrders().finally(() => setOrdersLoading(false));
+      loadAccountData().finally(() => setOrdersLoading(false));
     }
   }, [user]);
 
@@ -138,7 +162,7 @@ export default function AccountPageClient() {
       )}
 
       <div className="space-y-6">
-        <AccountOverview orders={orders} />
+        <AccountOverview orders={orders} reviewCount={reviewCount} />
         <OrderHistory orders={orders} compact />
         <button type="button" onClick={handleSignOut}
           className="min-h-11 w-full rounded-xl border border-neutral-300 bg-surface px-5 text-sm font-semibold text-red-700 hover:bg-red-50">

@@ -17,7 +17,14 @@ export default function WishlistPageClient() {
   const { addItem } = useCart();
   const { isLoggedIn, isLoading: isAuthLoading } = useAuth();
 
-  const [wishlistItems, setWishlistItems] = useState<Array<SampleProduct & { requiresOptions?: boolean }>>([]);
+  const [wishlistItems, setWishlistItems] = useState<
+    Array<
+      SampleProduct & {
+        requiresOptions?: boolean;
+        ratingSummary?: { averageRating: number; reviewCount: number } | null;
+      }
+    >
+  >([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -54,7 +61,12 @@ export default function WishlistPageClient() {
 
       const data = await res.json();
       if (res.ok && data.ok && data.wishlist) {
-        const mappedProducts: Array<SampleProduct & { requiresOptions?: boolean }> = (data.wishlist.items || []).map(
+        const mappedProducts: Array<
+          SampleProduct & {
+            requiresOptions?: boolean;
+            ratingSummary?: { averageRating: number; reviewCount: number } | null;
+          }
+        > = (data.wishlist.items || []).map(
           (item: any) => ({
             id: item.product.id,
             name: item.product.name,
@@ -72,6 +84,7 @@ export default function WishlistPageClient() {
             isFeatured: Boolean(item.product.isFeatured),
             isActive: Boolean(item.product.isActive),
             stockQuantity: Number(item.product.stockQuantity || 0),
+            ratingSummary: item.product.ratingSummary || null,
           })
         );
         setWishlistItems(mappedProducts);

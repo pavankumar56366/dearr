@@ -52,8 +52,10 @@ interface RawReviewRow {
 const ALLOWED_REVIEW_STATUSES: readonly ReviewStatus[] = [
   "pending",
   "approved",
+  "published",
   "rejected",
   "flagged",
+  "hidden",
 ];
 
 function sanitizeAvatarUrl(rawUrl: string | null | undefined): string | null {
@@ -160,12 +162,19 @@ export async function listAdminReviews(filters?: ReviewListFilters): Promise<Adm
     caps.reviewsHasCustomerAvatarUrl;
 
   const whereClauses: string[] = [];
+  if (caps.reviewsHasCustomerLifecycleCols) {
+    whereClauses.push("r.deleted_at IS NULL");
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const params: any[] = [];
 
   if (filters?.status && filters.status !== "ALL") {
-    whereClauses.push("r.status = ?");
-    params.push(filters.status);
+    if (filters.status === "published") {
+      whereClauses.push("r.status IN ('published', 'approved')");
+    } else {
+      whereClauses.push("r.status = ?");
+      params.push(filters.status);
+    }
   }
 
   if (filters?.rating && filters.rating !== "ALL") {
@@ -268,8 +277,9 @@ export async function listPublicHomepageReviews(limit = 24): Promise<HomepageRev
       r.homepage_sort_order
     FROM reviews r
     LEFT JOIN products p ON p.id = r.product_id
-    WHERE r.status = 'approved'
+    WHERE r.status IN ('approved', 'published')
       AND r.show_on_homepage = 1
+      ${caps.reviewsHasCustomerLifecycleCols ? "AND r.deleted_at IS NULL" : ""}
     ORDER BY r.homepage_sort_order ASC, r.updated_at DESC, r.created_at DESC
     LIMIT ${safeLimit}
   `;
@@ -343,7 +353,7 @@ export async function getAdminReviewById(id: string): Promise<AdminReview | null
     FROM reviews r
     LEFT JOIN products p ON p.id = r.product_id
     LEFT JOIN profiles u ON u.id = r.user_id
-    WHERE r.id = ?
+    WHERE r.id = ? ${caps.reviewsHasCustomerLifecycleCols ? "AND r.deleted_at IS NULL" : ""}
     LIMIT 1
   `;
 

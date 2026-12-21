@@ -21,6 +21,12 @@ import ProductActions from "./ProductActions";
 import ProductSpecifications from "./ProductSpecifications";
 import ProductNotFound from "./ProductNotFound";
 import { PincodeServiceabilityWidget } from "./PincodeServiceabilityWidget";
+import { ProductReviewsSection, ProductRatingBadge } from "@/components/customer/reviews";
+import type {
+  CustomerGalleryPhoto,
+  ProductRatingSummary,
+  PublicReviewItem,
+} from "@/lib/reviews";
 
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
@@ -42,6 +48,11 @@ interface ProductDetailsClientProps {
   initialProduct?: any | null;
   initialRelatedProducts?: any[];
   slug?: string;
+  initialReviewSummary?: ProductRatingSummary | null;
+  initialReviews?: PublicReviewItem[];
+  initialReviewTotal?: number;
+  initialReviewHasMore?: boolean;
+  initialReviewGallery?: CustomerGalleryPhoto[];
 }
 
 export default function ProductDetailsClient({
@@ -49,6 +60,11 @@ export default function ProductDetailsClient({
   initialProduct,
   initialRelatedProducts,
   slug: propSlug,
+  initialReviewSummary = null,
+  initialReviews = [],
+  initialReviewTotal = 0,
+  initialReviewHasMore = false,
+  initialReviewGallery = [],
 }: ProductDetailsClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -873,12 +889,42 @@ export default function ProductDetailsClient({
           {/* Right Column: Product Info & Purchase Controls */}
           <div className="lg:col-span-6 flex flex-col gap-5 sm:gap-6">
             {/* Product Title */}
-            <h1
-              className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight leading-snug"
-              style={{ color: "var(--color-neutral-900)" }}
-            >
-              {product.name}
-            </h1>
+            <div className="space-y-2">
+              <h1
+                className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight leading-snug"
+                style={{ color: "var(--color-neutral-900)" }}
+              >
+                {product.name}
+              </h1>
+
+              {(initialReviewSummary?.reviewCount || product.ratingSummary?.reviewCount || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById("customer-reviews");
+                    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-surface px-2.5 py-1 hover:border-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                  aria-label="Jump to customer reviews"
+                >
+                  <ProductRatingBadge
+                    averageRating={
+                      initialReviewSummary?.reviewCount
+                        ? initialReviewSummary.averageRating
+                        : product.ratingSummary?.averageRating
+                    }
+                    reviewCount={
+                      initialReviewSummary?.reviewCount
+                        ? initialReviewSummary.reviewCount
+                        : product.ratingSummary?.reviewCount
+                    }
+                  />
+                  <span className="text-[11px] font-semibold text-neutral-500 underline underline-offset-2">
+                    See reviews
+                  </span>
+                </button>
+              )}
+            </div>
 
             {/* Stock Status Badge */}
             <div className="flex items-center gap-2">
@@ -1272,6 +1318,18 @@ export default function ProductDetailsClient({
         </div>
 
         <ProductSpecifications specifications={product.specifications} />
+
+        <ProductReviewsSection
+          productId={product.id}
+          productSlug={product.slug}
+          productName={product.name}
+          productImage={mainImage}
+          initialSummary={initialReviewSummary}
+          initialReviews={initialReviews}
+          initialTotal={initialReviewTotal}
+          initialHasMore={initialReviewHasMore}
+          initialGallery={initialReviewGallery}
+        />
 
         {/* Related 3D Printed Products */}
         {relatedProducts.length > 0 && (

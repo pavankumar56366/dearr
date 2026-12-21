@@ -53,6 +53,7 @@ export interface DemoOrder {
   shippingState: string;
   shippingPostalCode: string;
   shippingCountry: string;
+  rtoAt?: string | null;
   createdAt: string;
   items: DemoOrderItem[];
 }

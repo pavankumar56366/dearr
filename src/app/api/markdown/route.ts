@@ -4,7 +4,8 @@ import {
   getAgentProductBySlug,
   getSafeStoreSettings,
 } from "@/lib/server/agent-catalog";
-import { resolveRequestOrigin } from "@/lib/site";
+import { getSiteUrl } from "@/lib/site";
+import { safeDecodePathParam } from "@/lib/server/security-log";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ function markdownResponse(markdown: string, status = 200) {
     status,
     headers: {
       "Content-Type": "text/markdown; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
       Vary: "Accept",
       "Cache-Control": "public, max-age=120, s-maxage=120",
     },
@@ -20,8 +22,8 @@ function markdownResponse(markdown: string, status = 200) {
 }
 
 export async function GET(request: NextRequest) {
-  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
-  const rawPath = (request.nextUrl.searchParams.get("path") || "/").trim();
+  const origin = getSiteUrl();
+  const rawPath = (request.nextUrl.searchParams.get("path") || "/").trim().slice(0, 200);
   const path = rawPath === "" ? "/" : rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
 
   if (path === "/" || path === "/index") {
@@ -66,8 +68,8 @@ export async function GET(request: NextRequest) {
   }
 
   if (path === "/shop") {
-    const search = (request.nextUrl.searchParams.get("search") || "").trim().toLowerCase();
-    const category = (request.nextUrl.searchParams.get("category") || "").trim().toLowerCase();
+    const search = (request.nextUrl.searchParams.get("search") || "").trim().slice(0, 120).toLowerCase();
+    const category = (request.nextUrl.searchParams.get("category") || "").trim().slice(0, 80).toLowerCase();
     const { categories, products } = await getAgentCatalogSnapshot(100);
     const filtered = products.filter((p) => {
       const matchQuery =
@@ -98,7 +100,8 @@ export async function GET(request: NextRequest) {
   }
 
   if (path.startsWith("/product/")) {
-    const slug = decodeURIComponent(path.replace(/^\/product\//, "").split("/")[0] || "");
+    const rawSlug = path.replace(/^\/product\//, "").split("/")[0] || "";
+    const slug = (safeDecodePathParam(rawSlug) || "").trim().slice(0, 120);
     const product = slug ? await getAgentProductBySlug(slug) : null;
     if (!product) {
       return markdownResponse(`# Product Not Found\n\nNo active product matched \`${slug}\`. Browse the [Dearr Shop](${origin}/shop).`, 404);

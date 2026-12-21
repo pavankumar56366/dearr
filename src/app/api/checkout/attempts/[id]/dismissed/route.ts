@@ -33,14 +33,14 @@ export async function POST(
 
     const cleanAttemptId = attemptId.trim();
 
-    // Log modal dismissal event safely
+    // Enforce ownership before writing internal events to prevent cross-user event injection
+    const result = await markAttemptAbandoned(cleanAttemptId, user.id);
+
     await recordInternalEvent({
       eventType: "razorpay_dismissed",
       attemptId: cleanAttemptId,
       userId: user.id,
     });
-
-    const result = await markAttemptAbandoned(cleanAttemptId, user.id);
 
     return jsonPrivate({
       ok: true,

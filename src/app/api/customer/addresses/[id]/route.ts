@@ -1,10 +1,23 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireUser, handleAuthError, assertSafeOrigin, jsonPrivate } from "@/lib/server";
 import {
   getCustomerAddressById,
   updateCustomerAddress,
   deleteCustomerAddress,
 } from "@/lib/server/address";
+import { deliveryAddressSchema } from "@/lib/checkout-validation";
+import { logSecurityEvent } from "@/lib/server/security-log";
+
+const patchAddressSchema = deliveryAddressSchema.partial().extend({
+  label: z.string().trim().max(60).nullable().optional(),
+  addressLine1: z.string().trim().min(5).max(255).optional(),
+  addressLine2: z.string().trim().max(255).nullable().optional(),
+  city: z.string().trim().min(2).max(100).optional(),
+  state: z.string().trim().min(2).max(100).optional(),
+  country: z.string().trim().min(2).max(100).optional(),
+  isDefault: z.boolean().optional(),
+});
 
 export async function PATCH(
   req: Request,
@@ -21,19 +34,27 @@ export async function PATCH(
   const { id } = await params;
   const addressId = id?.trim();
 
-  if (!addressId) {
+  if (!addressId || addressId.length > 100) {
     return jsonPrivate(
-      { ok: false, error: "Address ID is required" },
+      { ok: false, error: "Valid Address ID is required" },
       { status: 400 }
     );
   }
 
-  let body: any;
+  let body: unknown;
   try {
     body = await req.json();
   } catch {
     return jsonPrivate(
       { ok: false, error: "Invalid JSON request payload" },
+      { status: 400 }
+    );
+  }
+
+  const parsed = patchAddressSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonPrivate(
+      { ok: false, error: parsed.error.issues[0]?.message || "Invalid address update payload" },
       { status: 400 }
     );
   }
@@ -48,23 +69,30 @@ export async function PATCH(
     }
 
     const updated = await updateCustomerAddress(session.id, addressId, {
-      label: body.label !== undefined ? (body.label ? String(body.label).trim() : null) : undefined,
-      fullName: body.fullName !== undefined ? String(body.fullName).trim() : undefined,
-      phone: body.phone !== undefined ? String(body.phone).trim() : undefined,
-      addressLine1: body.addressLine1 !== undefined ? String(body.addressLine1).trim() : undefined,
-      addressLine2: body.addressLine2 !== undefined ? (body.addressLine2 ? String(body.addressLine2).trim() : null) : undefined,
-      city: body.city !== undefined ? String(body.city).trim() : undefined,
-      state: body.state !== undefined ? String(body.state).trim() : undefined,
-      postalCode: body.postalCode !== undefined ? String(body.postalCode).trim() : undefined,
-      country: body.country !== undefined ? String(body.country).trim() : undefined,
-      isDefault: body.isDefault !== undefined ? Boolean(body.isDefault) : undefined,
+      label: parsed.data.label !== undefined ? (parsed.data.label ? parsed.data.label.trim() : null) : undefined,
+      fullName: parsed.data.fullName,
+      phone: parsed.data.phone,
+      addressLine1: parsed.data.addressLine1,
+      addressLine2: parsed.data.addressLine2 !== undefined ? (parsed.data.addressLine2 || null) : undefined,
+      city: parsed.data.city,
+      state: parsed.data.state,
+      postalCode: parsed.data.postalCode,
+      country: parsed.data.country,
+      isDefault: parsed.data.isDefault,
     });
 
     return jsonPrivate({ ok: true, address: updated });
-  } catch (error: any) {
-    console.error("[API_ADDRESSES_UPDATE_ERROR]", error?.message || error);
+  } catch (error: unknown) {
+    logSecurityEvent({
+      event: "address_update_error",
+      severity: "error",
+      route: "/api/customer/addresses/[id]",
+      userId: session.id,
+      reason: error instanceof Error ? error.message : "Failed to update address",
+      statusCode: 500,
+    });
     return jsonPrivate(
-      { ok: false, error: error?.message || "Failed to update address" },
+      { ok: false, error: "Failed to update address" },
       { status: 500 }
     );
   }

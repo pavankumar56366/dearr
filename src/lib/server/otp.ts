@@ -6,6 +6,7 @@ import { findProfileByEmail } from "./profile";
 import { hashPassword } from "./auth";
 import { sendPasswordResetOtp } from "./email";
 import { checkRateLimit } from "./settings";
+import { logSecurityEvent } from "./security-log";
 
 export const OTP_EXPIRY_MINUTES = 10;
 export const MAX_VERIFICATION_ATTEMPTS = 5;
@@ -38,7 +39,7 @@ function getOtpSecret(): Uint8Array {
  * Creates a keyed HMAC-SHA256 digest of the OTP bound to the user's ID.
  */
 function hashOtp(userId: string, otp: string): string {
-  const secret = process.env.AUTH_SECRET?.trim() || process.env.SESSION_SECRET?.trim() || "dearr_fallback_secret_key_32chars";
+  const secret = getOtpSecret();
   return crypto
     .createHmac("sha256", secret)
     .update(`${userId}:${otp}`)
@@ -135,16 +136,24 @@ export async function requestPasswordResetOtp(params: {
     throw new OtpError("Please enter a valid email address", 400);
   }
 
-  // 1. IP-based rate limiting protection
+  // 1. IP-based rate limiting protection (fail-closed on DB errors)
   if (params.clientIp) {
     const ipRateKey = `otp:ip:${params.clientIp.trim()}`;
     const ipCheck = await checkRateLimit(
       ipRateKey,
       IP_RATE_LIMIT_MAX,
       IP_RATE_LIMIT_WINDOW_SECONDS,
+      true,
       true
     );
     if (!ipCheck.allowed) {
+      logSecurityEvent({
+        event: "otp_request_rate_limited",
+        route: "/api/auth/forgot-password",
+        ip: params.clientIp,
+        email: normalizedEmail,
+        statusCode: 429,
+      });
       throw new OtpError(
         `Too many password reset requests from this network. Please wait ${ipCheck.retryAfterSeconds} seconds before trying again.`,
         429,
@@ -257,52 +266,66 @@ export async function verifyPasswordResetOtp(params: {
 
   const expectedDigest = hashOtp(profile.id, rawOtp);
 
-  const rows = await query<any[]>(
-    `SELECT * FROM password_reset_otps
-     WHERE user_id = ? AND consumed_at IS NULL
-     ORDER BY created_at DESC
-     LIMIT 1`,
-    [profile.id]
-  );
-
-  if (!rows || rows.length === 0) {
-    throw new OtpError("Invalid or expired verification code", 400);
-  }
-
-  const otpRecord = rows[0];
-  const now = new Date();
-  const expiresAt = new Date(otpRecord.expires_at);
-
-  // 1. Check expiration
-  if (now > expiresAt) {
-    throw new OtpError("Verification code has expired. Please request a new code.", 400);
-  }
-
-  // 2. Check maximum failed attempts threshold
-  if (otpRecord.attempts >= otpRecord.max_attempts) {
-    throw new OtpError("Too many failed attempts. This verification code has been locked. Please request a new code.", 400);
-  }
-
-  // 3. Constant-time timing-safe hash comparison
-  const storedHash = String(otpRecord.otp_hash || "");
-  const hashesMatch =
-    storedHash.length === expectedDigest.length &&
-    crypto.timingSafeEqual(Buffer.from(storedHash), Buffer.from(expectedDigest));
-
-  if (!hashesMatch) {
-    const nextAttempts = otpRecord.attempts + 1;
-    await query(
-      "UPDATE password_reset_otps SET attempts = attempts + 1 WHERE id = ?",
-      [otpRecord.id]
+  const verificationResult = await withTransaction(async (conn) => {
+    const [rows]: any = await conn.execute(
+      `SELECT * FROM password_reset_otps
+       WHERE user_id = ? AND consumed_at IS NULL
+       ORDER BY created_at DESC
+       LIMIT 1
+       FOR UPDATE`,
+      [profile.id]
     );
-    const remaining = Math.max(0, otpRecord.max_attempts - nextAttempts);
-    if (remaining === 0) {
+
+    if (!rows || rows.length === 0) {
+      throw new OtpError("Invalid or expired verification code", 400);
+    }
+
+    const otpRecord = rows[0];
+    const now = new Date();
+    const expiresAt = new Date(otpRecord.expires_at);
+
+    // 1. Check expiration
+    if (now > expiresAt) {
+      throw new OtpError("Verification code has expired. Please request a new code.", 400);
+    }
+
+    // 2. Check maximum failed attempts threshold
+    if (otpRecord.attempts >= otpRecord.max_attempts) {
       throw new OtpError("Too many failed attempts. This verification code has been locked. Please request a new code.", 400);
     }
-    throw new OtpError(`Incorrect verification code. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`, 400);
-  }
 
-  const verificationResult = { otpRecordId: otpRecord.id };
+    // 3. Constant-time timing-safe hash comparison
+    const storedHash = String(otpRecord.otp_hash || "");
+    const hashesMatch =
+      storedHash.length === expectedDigest.length &&
+      crypto.timingSafeEqual(Buffer.from(storedHash), Buffer.from(expectedDigest));
+
+    if (!hashesMatch) {
+      const nextAttempts = Number(otpRecord.attempts) + 1;
+      await conn.execute(
+        "UPDATE password_reset_otps SET attempts = attempts + 1 WHERE id = ?",
+        [otpRecord.id]
+      );
+      const remaining = Math.max(0, Number(otpRecord.max_attempts) - nextAttempts);
+      logSecurityEvent({
+        event: remaining === 0 ? "otp_verify_locked" : "otp_verify_failed",
+        route: "/api/auth/password-reset/verify",
+        userId: profile.id,
+        statusCode: 400,
+        metadata: { remainingAttempts: remaining },
+      });
+      return { locked: remaining === 0, remaining, otpRecordId: "" };
+    }
+
+    return { locked: false, remaining: Number(otpRecord.max_attempts) - Number(otpRecord.attempts), otpRecordId: otpRecord.id };
+  });
+
+  if (!verificationResult.otpRecordId) {
+    if (verificationResult.locked) {
+      throw new OtpError("Too many failed attempts. This verification code has been locked. Please request a new code.", 400);
+    }
+    throw new OtpError(`Incorrect verification code. ${verificationResult.remaining} attempt${verificationResult.remaining === 1 ? "" : "s"} remaining.`, 400);
+  }
 
   // Issue a short-lived single-use JWT authorization token for the password update step (10 min expiry)
   const secretKey = getOtpSecret();
@@ -338,6 +361,10 @@ export async function confirmPasswordReset(params: {
 
   if (!newPassword || newPassword.length < 8) {
     throw new OtpError("Password must be at least 8 characters long", 400);
+  }
+
+  if (newPassword.length > 72) {
+    throw new OtpError("Password cannot exceed 72 characters", 400);
   }
 
   if (newPassword !== confirmPassword) {
@@ -411,14 +438,16 @@ export async function confirmPasswordReset(params: {
       throw new OtpError("Password reset session has expired or was revoked. Please request a new code.", 400);
     }
 
-    // 2. Atomically consume OTP
+    // 2. Atomically consume OTP (re-checking expiry and lock status)
     const [consumeRes]: any = await conn.execute(
-      "UPDATE password_reset_otps SET consumed_at = NOW() WHERE id = ? AND consumed_at IS NULL",
-      [targetOtpId]
+      `UPDATE password_reset_otps
+       SET consumed_at = NOW()
+       WHERE id = ? AND user_id = ? AND consumed_at IS NULL AND expires_at > NOW() AND attempts < max_attempts`,
+      [targetOtpId, targetUserId]
     );
 
     if (!consumeRes || consumeRes.affectedRows === 0) {
-      throw new OtpError("This reset code has already been consumed. Please request a new one.", 400);
+      throw new OtpError("This reset code has already been consumed, locked, or expired. Please request a new one.", 400);
     }
 
     // 3. Update password hash, clear legacy reset columns, increment token_version to invalidate all existing sessions
@@ -432,6 +461,14 @@ export async function confirmPasswordReset(params: {
        WHERE id = ?`,
       [newPasswordHash, targetUserId]
     );
+  });
+
+  logSecurityEvent({
+    event: "password_reset_completed",
+    severity: "info",
+    route: "/api/auth/password-reset/confirm",
+    userId: targetUserId,
+    statusCode: 200,
   });
 
   return {

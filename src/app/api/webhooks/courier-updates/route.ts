@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/shiprocket";
 import { query } from "@/lib/server/db";
 import { restoreOrderStockOnRto } from "@/lib/server/order";
+import { getClientIp, logSecurityEvent } from "@/lib/server/security-log";
 
 // Fulfillment status progression hierarchy to prevent backwards regression
 const STATUS_HIERARCHY: Record<string, number> = {
@@ -37,6 +38,12 @@ export async function POST(request: NextRequest) {
       new URL(request.url).searchParams.get("token");
 
     if (!verifyShiprocketWebhook(authHeader)) {
+      logSecurityEvent({
+        event: "courier_webhook_unauthorized",
+        route: "/api/webhooks/courier-updates",
+        ip: getClientIp(request),
+        statusCode: 401,
+      });
       return NextResponse.json(
         { ok: false, error: "Unauthorized caller" },
         { status: 401 }

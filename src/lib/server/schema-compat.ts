@@ -19,6 +19,12 @@ export interface SchemaCapabilities {
   reviewsHasShowOnHomepage: boolean;
   reviewsHasHomepageSortOrder: boolean;
   reviewsHasCustomerAvatarUrl: boolean;
+  reviewsHasCustomerLifecycleCols: boolean;
+  hasReviewImagesTable: boolean;
+  hasReviewHelpfulVotesTable: boolean;
+  hasReviewReportsTable: boolean;
+  hasReviewRepliesTable: boolean;
+  hasReviewModerationLogsTable: boolean;
   hasMarketingReviewsTable: boolean;
 }
 
@@ -40,6 +46,12 @@ const ALL_FALSE_CAPABILITIES: SchemaCapabilities = {
   reviewsHasShowOnHomepage: false,
   reviewsHasHomepageSortOrder: false,
   reviewsHasCustomerAvatarUrl: false,
+  reviewsHasCustomerLifecycleCols: false,
+  hasReviewImagesTable: false,
+  hasReviewHelpfulVotesTable: false,
+  hasReviewReportsTable: false,
+  hasReviewRepliesTable: false,
+  hasReviewModerationLogsTable: false,
   hasMarketingReviewsTable: false,
 };
 
@@ -62,7 +74,9 @@ async function fetchSchemaSnapshot(): Promise<{
          AND table_name IN (
            'products', 'product_colors', 'product_images', 'product_variants',
            'stock_reservations', 'checkout_attempts', 'orders',
-           'order_shipments', 'shipment_tracking_events', 'reviews', 'marketing_reviews'
+           'order_shipments', 'shipment_tracking_events', 'reviews', 'marketing_reviews',
+           'review_images', 'review_helpful_votes', 'review_reports', 'review_replies',
+           'review_moderation_logs'
          )`
     ),
     query<Array<{ TABLE_NAME?: string; COLUMN_NAME?: string; table_name?: string; column_name?: string }>>(
@@ -137,6 +151,17 @@ function toCapabilities(columns: Map<string, Set<string>>, tables?: Set<string>)
     reviewsHasShowOnHomepage: hasCol(columns, "reviews", "show_on_homepage"),
     reviewsHasHomepageSortOrder: hasCol(columns, "reviews", "homepage_sort_order"),
     reviewsHasCustomerAvatarUrl: hasCol(columns, "reviews", "customer_avatar_url"),
+    reviewsHasCustomerLifecycleCols:
+      hasCol(columns, "reviews", "deleted_at") &&
+      hasCol(columns, "reviews", "helpful_count") &&
+      hasCol(columns, "reviews", "report_count") &&
+      hasCol(columns, "reviews", "moderation_reason") &&
+      hasCol(columns, "reviews", "has_pending_edit"),
+    hasReviewImagesTable: Boolean(tables?.has("review_images")),
+    hasReviewHelpfulVotesTable: Boolean(tables?.has("review_helpful_votes")),
+    hasReviewReportsTable: Boolean(tables?.has("review_reports")),
+    hasReviewRepliesTable: Boolean(tables?.has("review_replies")),
+    hasReviewModerationLogsTable: Boolean(tables?.has("review_moderation_logs")),
     hasMarketingReviewsTable: Boolean(tables?.has("marketing_reviews")),
   };
 }

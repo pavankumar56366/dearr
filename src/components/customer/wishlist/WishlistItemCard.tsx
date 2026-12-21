@@ -5,10 +5,14 @@ import Link from "next/link";
 import Image from "next/image";
 import type { SampleProduct } from "@/data/sample-products";
 import { CartIcon, CloseIcon, CheckIcon } from "@/components/customer/Icons";
+import { ProductRatingBadge } from "@/components/customer/reviews";
 import { normalizeImageUrl, isUploadPath } from "@/lib/product-image";
 
 interface WishlistItemCardProps {
-  product: SampleProduct & { requiresOptions?: boolean };
+  product: SampleProduct & {
+    requiresOptions?: boolean;
+    ratingSummary?: { averageRating: number; reviewCount: number } | null;
+  };
   onRemove: (productId: string) => void;
   onAddToCart: (product: SampleProduct) => Promise<boolean>;
 }
@@ -151,6 +155,14 @@ export default function WishlistItemCard({
         >
           {product.name}
         </Link>
+
+        {product.ratingSummary && product.ratingSummary.reviewCount > 0 && (
+          <ProductRatingBadge
+            averageRating={product.ratingSummary.averageRating}
+            reviewCount={product.ratingSummary.reviewCount}
+            compact
+          />
+        )}
 
         {/* Price Row */}
         <div className="flex items-baseline gap-2 mt-auto pt-2">

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { requireAdmin, handleAuthError, jsonPrivate } from "@/lib/server";
+import { requireAdmin, handleAuthError, assertSafeOrigin, jsonPrivate } from "@/lib/server";
 import { retryPendingEmailOutboxJobs } from "@/lib/server/email";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +27,7 @@ export async function POST(request: NextRequest) {
     const isCronAuthorized = safeCompareAuthHeader(authHeader, cronSecret);
 
     if (!isCronAuthorized) {
+      assertSafeOrigin(request);
       await requireAdmin();
     }
 

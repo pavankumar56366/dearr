@@ -9,6 +9,7 @@ import {
   MapPinIcon,
   LogOutIcon,
   ChevronLeftIcon,
+  StarOutlineIcon,
 } from "@/components/customer/Icons";
 
 interface AccountNavigationProps {
@@ -37,6 +38,13 @@ const NAV_ITEMS: NavItem[] = [
     href: "/account/orders",
     icon: <PackageIcon size={18} />,
     matchPaths: ["/account/orders"],
+  },
+  {
+    id: "reviews",
+    label: "My Reviews",
+    href: "/account/reviews",
+    icon: <StarOutlineIcon size={18} />,
+    matchPaths: ["/account/reviews"],
   },
   {
     id: "addresses",
@@ -117,6 +125,7 @@ export default function AccountNavigation({ onSignOut }: AccountNavigationProps)
               key={item.id}
               href={item.href}
               aria-current={active ? "page" : undefined}
+              style={active ? { color: "#FFFFFF" } : undefined}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all shrink-0 ${
                 active
                   ? "bg-neutral-900 text-white shadow-sm"

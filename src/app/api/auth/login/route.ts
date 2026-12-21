@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
 import {
   findProfileWithPasswordByEmail,
   comparePassword,
@@ -11,12 +12,24 @@ import {
   jsonPrivate,
   AuthError,
 } from "@/lib/server";
+import {
+  getClientIp,
+  isDevLoopbackIp,
+  logSecurityEvent,
+} from "@/lib/server/security-log";
+
+// Precomputed valid bcrypt hash (cost 10) used when an account does not exist
+// to reduce timing side-channels that reveal account existence.
+const DUMMY_PASSWORD_HASH =
+  "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
 export async function POST(request: Request) {
+  const clientIp = getClientIp(request);
+
   try {
     assertSafeOrigin(request);
 
-    let body: any;
+    let body: unknown;
     try {
       body = await request.json();
     } catch {
@@ -26,36 +39,46 @@ export async function POST(request: Request) {
       );
     }
 
-    const email = body.email?.trim().toLowerCase();
-    const password = body.password;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { ok: false, error: "Request body must be a JSON object" },
+        { status: 400 }
+      );
+    }
 
-    if (!email) {
+    const payload = body as Record<string, unknown>;
+    const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    const password = payload.password;
+
+    if (!email || email.length > 255) {
       return NextResponse.json(
         { ok: false, error: "Email is required" },
         { status: 400 }
       );
     }
 
-    if (!password || typeof password !== "string") {
+    if (!password || typeof password !== "string" || password.length > 72) {
       return NextResponse.json(
-        { ok: false, error: "Password is required" },
+        { ok: false, error: "Invalid email or password" },
         { status: 400 }
       );
     }
 
-    const clientIp =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      request.headers.get("x-real-ip") ||
-      "127.0.0.1";
-
-    const isLocalLoopback = clientIp === "127.0.0.1" || clientIp === "::1" || clientIp === "localhost";
+    const isLocalLoopback = isDevLoopbackIp(clientIp);
     const maxIpFailures = isLocalLoopback ? 100 : 15;
 
     const ipRateKey = `login:fail:ip:${clientIp}`;
 
-    // 1. IP-level rate limit check (inspect without incrementing; only record on failure)
-    const ipCheck = await checkRateLimit(ipRateKey, maxIpFailures, 900, false);
+    // 1. IP-level rate limit check (inspect without incrementing; only record on failure; fail-closed)
+    const ipCheck = await checkRateLimit(ipRateKey, maxIpFailures, 900, false, true);
     if (!ipCheck.allowed) {
+      logSecurityEvent({
+        event: "login_rate_limited_ip",
+        route: "/api/auth/login",
+        ip: clientIp,
+        email,
+        statusCode: 429,
+      });
       return NextResponse.json(
         {
           ok: false,
@@ -74,8 +97,14 @@ export async function POST(request: Request) {
     // Prevents attackers from rotating client-supplied forwarding headers to bypass IP limits with fake accounts
     const UNKNOWN_ACCOUNTS_LIMIT = 15;
     const unknownAccountsKey = "login:fail:unknown_accounts";
-    const unknownCheck = await checkRateLimit(unknownAccountsKey, UNKNOWN_ACCOUNTS_LIMIT, 900, false);
+    const unknownCheck = await checkRateLimit(unknownAccountsKey, UNKNOWN_ACCOUNTS_LIMIT, 900, false, true);
     if (!unknownCheck.allowed) {
+      logSecurityEvent({
+        event: "login_rate_limited_unknown_spray",
+        route: "/api/auth/login",
+        ip: clientIp,
+        statusCode: 429,
+      });
       return NextResponse.json(
         {
           ok: false,
@@ -97,8 +126,15 @@ export async function POST(request: Request) {
     let accountRateKey: string | null = null;
     if (userWithPassword) {
       accountRateKey = `login:fail:account:${userWithPassword.id}`;
-      const accountCheck = await checkRateLimit(accountRateKey, 5, 900, false);
+      const accountCheck = await checkRateLimit(accountRateKey, 5, 900, false, true);
       if (!accountCheck.allowed) {
+        logSecurityEvent({
+          event: "login_rate_limited_account",
+          route: "/api/auth/login",
+          ip: clientIp,
+          userId: userWithPassword.id,
+          statusCode: 429,
+        });
         return NextResponse.json(
           {
             ok: false,
@@ -114,11 +150,19 @@ export async function POST(request: Request) {
       }
     }
 
-    // If user does not exist, increment IP failure counter and global unknown accounts limiter
-    // This prevents DB bloat from attacker-supplied emails and neutralizes header rotation attacks
+    // If user does not exist, run a dummy bcrypt compare to reduce timing enumeration,
+    // then increment IP failure counter and global unknown accounts limiter.
     if (!userWithPassword) {
-      await checkRateLimit(ipRateKey, maxIpFailures, 900, true);
-      await checkRateLimit(unknownAccountsKey, UNKNOWN_ACCOUNTS_LIMIT, 900, true);
+      await bcrypt.compare(password, DUMMY_PASSWORD_HASH).catch(() => false);
+      await checkRateLimit(ipRateKey, maxIpFailures, 900, true, true);
+      await checkRateLimit(unknownAccountsKey, UNKNOWN_ACCOUNTS_LIMIT, 900, true, true);
+      logSecurityEvent({
+        event: "login_failed_unknown_account",
+        route: "/api/auth/login",
+        ip: clientIp,
+        email,
+        statusCode: 401,
+      });
       return NextResponse.json(
         { ok: false, error: "Invalid email or password" },
         { status: 401 }
@@ -133,10 +177,17 @@ export async function POST(request: Request) {
 
     if (!isPasswordValid) {
       // Record failed attempt against IP and verified account ID
-      await checkRateLimit(ipRateKey, maxIpFailures, 900, true);
+      await checkRateLimit(ipRateKey, maxIpFailures, 900, true, true);
       if (accountRateKey) {
-        await checkRateLimit(accountRateKey, 5, 900, true);
+        await checkRateLimit(accountRateKey, 5, 900, true, true);
       }
+      logSecurityEvent({
+        event: "login_failed_bad_password",
+        route: "/api/auth/login",
+        ip: clientIp,
+        userId: userWithPassword.id,
+        statusCode: 401,
+      });
       return NextResponse.json(
         { ok: false, error: "Invalid email or password" },
         { status: 401 }
@@ -145,6 +196,13 @@ export async function POST(request: Request) {
 
     // Check customer account status (admins are never blocked)
     if (userWithPassword.role !== "admin" && userWithPassword.status === "suspended") {
+      logSecurityEvent({
+        event: "login_blocked_suspended",
+        route: "/api/auth/login",
+        ip: clientIp,
+        userId: userWithPassword.id,
+        statusCode: 403,
+      });
       return NextResponse.json(
         { ok: false, error: "Your account has been suspended. Please contact support." },
         { status: 403 }
@@ -161,6 +219,16 @@ export async function POST(request: Request) {
     // Create session token and set HTTP-only cookie
     const token = await createSessionToken(userWithPassword);
     await setSessionCookie(token);
+
+    logSecurityEvent({
+      event: "login_succeeded",
+      severity: "info",
+      route: "/api/auth/login",
+      ip: clientIp,
+      userId: userWithPassword.id,
+      statusCode: 200,
+      metadata: { isAdmin: userWithPassword.role === "admin" },
+    });
 
     // Return sanitized profile with private anti-caching headers
     const response = jsonPrivate(
@@ -182,13 +250,27 @@ export async function POST(request: Request) {
     return response;
   } catch (err: unknown) {
     if (err instanceof AuthError) {
+      logSecurityEvent({
+        event: "login_csrf_or_auth_rejected",
+        route: "/api/auth/login",
+        ip: clientIp,
+        reason: err.message,
+        statusCode: err.statusCode,
+      });
       return NextResponse.json(
         { ok: false, error: err.message },
         { status: err.statusCode }
       );
     }
     const message = err instanceof Error ? err.message : "Internal server error";
-    console.error("[POST /api/auth/login]", message);
+    logSecurityEvent({
+      event: "login_error",
+      severity: "error",
+      route: "/api/auth/login",
+      ip: clientIp,
+      reason: message,
+      statusCode: 500,
+    });
     return NextResponse.json(
       { ok: false, error: "Login failed. Please try again later." },
       { status: 500 }

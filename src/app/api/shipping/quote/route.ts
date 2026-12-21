@@ -1,30 +1,54 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/server/auth";
+import { assertSafeOrigin, getSession, handleAuthError } from "@/lib/server/auth";
 import { getCartForUser } from "@/lib/server/cart";
 import { getCheckoutAttemptById } from "@/lib/server/checkout-attempt";
+import { checkRateLimit } from "@/lib/server/settings";
 import { getShippingQuote } from "@/lib/server/shipping-quote";
+import { getClientIp, logSecurityEvent } from "@/lib/server/security-log";
 
 /**
  * POST /api/shipping/quote
  * Calculates real-time, server-authoritative shipping quote and COD eligibility.
- *
- * Body parameters:
- *  - deliveryPincode: string (6-digit Indian PIN code)
- *  - paymentMethod: "prepaid" | "cod"
- *  - subtotal?: number (fallback for guest / pre-cart estimates)
- *
- * Invariants:
- *  - Subtotal derived directly from authenticated customer's cart when session exists.
- *  - Applies free shipping strictly to prepaid orders (₹0).
- *  - COD orders meeting free shipping threshold pay the admin COD minimum fee.
- *  - Enforces max COD order value cap.
- *  - Server-calculated shipping cost (client cannot inject shipping fees).
  */
 export async function POST(request: NextRequest) {
+  const clientIp = getClientIp(request);
   try {
-    const body = await request.json();
-    const deliveryPincode = String(body?.deliveryPincode || "").trim().replace(/\D/g, "");
-    const paymentMethod = String(body?.paymentMethod || "prepaid").trim().toLowerCase();
+    assertSafeOrigin(request);
+
+    const rl = await checkRateLimit(`shipping_quote:${clientIp}`, 30, 60);
+    if (!rl.allowed) {
+      logSecurityEvent({
+        event: "shipping_quote_rate_limited",
+        route: "/api/shipping/quote",
+        ip: clientIp,
+        statusCode: 429,
+      });
+      return NextResponse.json(
+        { ok: false, error: "Too many shipping quote requests. Please try again in a minute." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { ok: false, error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { ok: false, error: "Request body must be a JSON object." },
+        { status: 400 }
+      );
+    }
+
+    const payload = body as Record<string, unknown>;
+    const deliveryPincode = String(payload.deliveryPincode || "").trim().replace(/\D/g, "");
+    const paymentMethod = String(payload.paymentMethod || "prepaid").trim().toLowerCase() === "cod" ? "cod" : "prepaid";
 
     if (!/^[1-9][0-9]{5}$/.test(deliveryPincode)) {
       return NextResponse.json(
@@ -38,7 +62,10 @@ export async function POST(request: NextRequest) {
     let productCodFeeOverride: number | undefined;
     let quoteItems: any[] | undefined;
 
-    const intentId = typeof body?.intentId === "string" && body.intentId.trim() ? body.intentId.trim() : null;
+    const intentId =
+      typeof payload.intentId === "string" && payload.intentId.trim() && payload.intentId.trim().length <= 100
+        ? payload.intentId.trim()
+        : null;
 
     // Check if customer is authenticated to compute exact intent or cart totals
     const session = await getSession();
@@ -68,7 +95,6 @@ export async function POST(request: NextRequest) {
         const cart = await getCartForUser(session.sub);
         if (cart && cart.items.length > 0) {
           subtotal = Math.max(0, cart.totals.subtotal - cart.totals.discount);
-          // Estimate weight from item count if not set
           totalWeightKg = Math.max(0.5, cart.itemCount * 0.3);
           quoteItems = cart.items;
         }
@@ -77,9 +103,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Fall back to client-supplied subtotal if guest or cart was empty
-    if (subtotal === 0 && typeof body?.subtotal === "number" && body.subtotal >= 0) {
-      subtotal = Number(body.subtotal);
+    // Fall back to bounded client-supplied subtotal if guest or cart was empty (estimate only)
+    if (
+      subtotal === 0 &&
+      typeof payload.subtotal === "number" &&
+      Number.isFinite(payload.subtotal) &&
+      payload.subtotal >= 0 &&
+      payload.subtotal <= 10_000_000
+    ) {
+      subtotal = Number(payload.subtotal);
     }
 
     const quote = await getShippingQuote({
@@ -95,10 +127,20 @@ export async function POST(request: NextRequest) {
       ok: true,
       quote,
     });
-  } catch (err: any) {
-    console.error("[Shipping Quote API Error]:", err?.message);
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === "AuthError") {
+      return handleAuthError(err, "Failed to calculate shipping quote");
+    }
+    logSecurityEvent({
+      event: "shipping_quote_error",
+      severity: "error",
+      route: "/api/shipping/quote",
+      ip: clientIp,
+      reason: err instanceof Error ? err.message : "Shipping quote failed",
+      statusCode: 400,
+    });
     return NextResponse.json(
-      { ok: false, error: err?.message || "Failed to calculate shipping quote" },
+      { ok: false, error: "Failed to calculate shipping quote" },
       { status: 400 }
     );
   }

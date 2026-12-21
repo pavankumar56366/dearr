@@ -5,6 +5,7 @@ import {
   GOOGLE_STATE_COOKIE,
   GOOGLE_STATE_MAX_AGE,
 } from "@/lib/server/google-oauth";
+import { sanitizeSafeRelativeRedirect } from "@/lib/server/security-log";
 
 /**
  * GET /api/auth/google
@@ -28,10 +29,9 @@ export async function GET(request: Request): Promise<NextResponse> {
     const authUrl = buildGoogleAuthUrl(state);
     const reqUrl = new URL(request.url);
     const redirectParam = reqUrl.searchParams.get("redirect");
-    const safeRedirect =
-      redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
-        ? redirectParam
-        : null;
+    const safeRedirect = redirectParam
+      ? sanitizeSafeRelativeRedirect(redirectParam, "") || null
+      : null;
 
     const isProduction = process.env.NODE_ENV === "production";
 

@@ -27,6 +27,10 @@ const securityHeaders = [
     value: "strict-origin-when-cross-origin",
   },
   {
+    key: "Permissions-Policy",
+    value: 'camera=(), microphone=(), geolocation=(), browsing-topics=(), payment=(self "https://checkout.razorpay.com" "https://api.razorpay.com")',
+  },
+  {
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",

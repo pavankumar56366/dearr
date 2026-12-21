@@ -74,7 +74,7 @@ const NAV_ITEMS: NavItem[] = [
     isImplemented: true,
   },
   {
-    name: "Reviews",
+    name: "Reviews & Ratings",
     href: "/admin/reviews",
     icon: StarIcon,
     isImplemented: true,
@@ -654,7 +654,7 @@ export function AdminShell({ children }: AdminShellProps) {
                   : pathname.startsWith("/admin/customers")
                   ? "Customers"
                   : pathname.startsWith("/admin/reviews")
-                  ? "Reviews"
+                  ? "Reviews & Ratings"
                   : pathname.startsWith("/admin/settings")
                   ? "Settings"
                   : "Overview"}

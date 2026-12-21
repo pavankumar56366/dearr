@@ -24,6 +24,7 @@ import {
   ExternalLinkIcon,
 } from "../AdminIcons";
 import { AdminReviewNotFound } from "./AdminReviewNotFound";
+import { AdminReviewModerationExtras } from "./AdminReviewModerationExtras";
 
 interface AdminReviewDetailsProps {
   reviewId: string;
@@ -711,6 +712,21 @@ export function AdminReviewDetails({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Extended Moderation Controls: Pending Edits, Private Images, Reports, Official Reply, Delete, Audit Log */}
+      {review && (
+        <AdminReviewModerationExtras
+          review={review}
+          onToast={showToast}
+          onRefresh={async () => {
+            const res = await fetch(`/api/admin/reviews/${review.id}`, { cache: "no-store" });
+            if (res.ok) {
+              const data = await res.json().catch(() => null);
+              if (data?.review) setReview(data.review);
+            }
+          }}
+        />
       )}
 
       {/* Edit Admin Note Modal */}

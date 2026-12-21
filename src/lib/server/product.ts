@@ -5,6 +5,7 @@ import { PoolConnection } from "mysql2/promise";
 import { recordProductPriceChange } from "./price-history";
 import { normalizeCategorySlug } from "../category-slugs";
 import { getSchemaCapabilities } from "./schema-compat";
+import { attachRatingSummariesToProducts, getProductRatingSummariesBatch } from "./customer-reviews";
 
 export interface ProductImage {
   id: string;
@@ -75,6 +76,7 @@ export interface Product {
   codFee?: number | null;
   dispatchLeadDays?: number;
   dispatchTimelineText?: string | null;
+  ratingSummary?: { averageRating: number; reviewCount: number } | null;
   image?: string;
   images: ProductImage[];
   variants: ProductVariant[];
@@ -467,7 +469,9 @@ export async function findProductById(
     colors = colors.filter((c) => c.isActive);
   }
 
-  return toProduct(row, category, images, variants, colors);
+  const ratingsMap = await getProductRatingSummariesBatch([row.id]);
+  const prod = toProduct(row, category, images, variants, colors);
+  return { ...prod, ratingSummary: ratingsMap.get(row.id) ?? null };
 }
 
 /**
@@ -534,7 +538,9 @@ export async function findProductBySlug(
     colors = colors.filter((c) => c.isActive);
   }
 
-  return toProduct(row, category, images, variants, colors);
+  const ratingsMap = await getProductRatingSummariesBatch([row.id]);
+  const prod = toProduct(row, category, images, variants, colors);
+  return { ...prod, ratingSummary: ratingsMap.get(row.id) ?? null };
 }
 
 /**
@@ -576,33 +582,36 @@ export async function getRelatedProducts(
     return [];
   }
 
-  return rows.map((row) => {
-    const category: ProductCategoryInfo | null = row.category_id
-      ? {
-          id: row.category_id,
-          name: row.category_name,
-          slug: row.category_slug,
-          description: row.category_description ?? null,
-        }
-      : null;
+  const products = await attachRatingSummariesToProducts(
+    rows.map((row) => {
+      const category: ProductCategoryInfo | null = row.category_id
+        ? {
+            id: row.category_id,
+            name: row.category_name,
+            slug: row.category_slug,
+            description: row.category_description ?? null,
+          }
+        : null;
 
-    const images: ProductImage[] = row.primary_image
-      ? [
-          {
-            id: `img-${row.id}`,
-            productId: row.id,
-            colorId: null,
-            storagePath: row.primary_image,
-            url: toPublicUrl(row.primary_image),
-            altText: row.name,
-            sortOrder: 0,
-            createdAt: new Date(row.created_at),
-          },
-        ]
-      : [];
+      const images: ProductImage[] = row.primary_image
+        ? [
+            {
+              id: `img-${row.id}`,
+              productId: row.id,
+              colorId: null,
+              storagePath: row.primary_image,
+              url: toPublicUrl(row.primary_image),
+              altText: row.name,
+              sortOrder: 0,
+              createdAt: new Date(row.created_at),
+            },
+          ]
+        : [];
 
-    return { ...toProduct(row, category, images, []), requiresOptions: Boolean(row.requires_options) };
-  });
+      return { ...toProduct(row, category, images, []), requiresOptions: Boolean(row.requires_options) };
+    })
+  );
+  return products;
 }
 
 /**
@@ -870,23 +879,25 @@ export async function listProducts(filters: ProductListFilters = {}): Promise<{
     }
   }
 
-  const products = productRows.map((row) => {
-    const category: ProductCategoryInfo | null = row.category_id
-      ? {
-          id: row.category_id,
-          name: row.category_name,
-          slug: row.category_slug,
-          description: row.category_description ?? null,
-        }
-      : null;
-    return toProduct(
-      row,
-      category,
-      imagesByProductId.get(row.id) || [],
-      variantsByProductId.get(row.id) || [],
-      colorsByProductId.get(row.id) || []
-    );
-  });
+  const products = await attachRatingSummariesToProducts(
+    productRows.map((row) => {
+      const category: ProductCategoryInfo | null = row.category_id
+        ? {
+            id: row.category_id,
+            name: row.category_name,
+            slug: row.category_slug,
+            description: row.category_description ?? null,
+          }
+        : null;
+      return toProduct(
+        row,
+        category,
+        imagesByProductId.get(row.id) || [],
+        variantsByProductId.get(row.id) || [],
+        colorsByProductId.get(row.id) || []
+      );
+    })
+  );
 
   return {
     products,
@@ -1865,7 +1876,7 @@ export async function findTrendingProducts(limit = 4): Promise<Product[]> {
     variantsByProduct.set(v.product_id, list);
   });
 
-  return rows.map((row) => {
+  const baseTrending = rows.map((row) => {
     const category: ProductCategoryInfo | null = row.category_id
       ? {
           id: row.category_id,
@@ -1882,6 +1893,7 @@ export async function findTrendingProducts(limit = 4): Promise<Product[]> {
       variantsByProduct.get(row.id) || []
     );
   });
+  return attachRatingSummariesToProducts(baseTrending);
 }
 
 export {

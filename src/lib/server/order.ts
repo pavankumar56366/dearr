@@ -50,6 +50,7 @@ export interface OrderItemSnapshot {
   productId: string | null;
   variantId: string | null;
   colorId?: string | null;
+  productSlug?: string | null;
   productName: string;
   variantName: string | null;
   colorName?: string | null;
@@ -351,6 +352,7 @@ function mapOrderItemRow(row: any): OrderItemSnapshot {
     productId: row.product_id || null,
     variantId: row.variant_id || null,
     colorId: row.color_id || null,
+    productSlug: row.product_slug || null,
     productName: row.product_name,
     variantName: row.variant_name || null,
     colorName: row.color_name || null,
@@ -507,7 +509,8 @@ export async function createOrderFromCart(
       productId: string;
       variantId: string | null;
       colorId: string | null;
-      productName: string;
+      productSlug?: string | null;
+  productName: string;
       variantName: string | null;
       colorName: string | null;
       colorHex: string | null;
@@ -1372,7 +1375,11 @@ export async function getOrderById(
   const order = mapOrderRow(orderRow);
 
   const itemRows = await query<any[]>(
-    "SELECT * FROM order_items WHERE order_id = ? ORDER BY created_at ASC",
+    `SELECT oi.*, p.slug AS product_slug
+     FROM order_items oi
+     LEFT JOIN products p ON p.id = oi.product_id
+     WHERE oi.order_id = ?
+     ORDER BY oi.created_at ASC`,
     [order.id]
   );
 

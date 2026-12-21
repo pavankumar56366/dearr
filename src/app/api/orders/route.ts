@@ -43,7 +43,14 @@ export async function POST(request: NextRequest) {
   try {
     assertSafeOrigin(request);
     const user = await requireUser();
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { ok: false, error: "Request body must be a valid JSON object." },
+        { status: 400 }
+      );
+    }
 
     let shippingData = {
       shippingFullName: body.shippingFullName,
@@ -441,11 +448,13 @@ export async function GET(request: NextRequest) {
     const user = await requireUser();
     const url = new URL(request.url);
 
+    const parsedPage = Number.parseInt(url.searchParams.get("page") || "1", 10);
+    const parsedLimit = Number.parseInt(url.searchParams.get("limit") || "20", 10);
     const result = await listCustomerOrders(user.id, {
       status: (url.searchParams.get("status") as any) || undefined,
       paymentStatus: (url.searchParams.get("paymentStatus") as any) || undefined,
-      page: parseInt(url.searchParams.get("page") || "1", 10),
-      limit: parseInt(url.searchParams.get("limit") || "20", 10),
+      page: Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1,
+      limit: Number.isFinite(parsedLimit) ? Math.min(100, Math.max(1, parsedLimit)) : 20,
       placedOnly: true, // Only show valid placed orders
     });
 

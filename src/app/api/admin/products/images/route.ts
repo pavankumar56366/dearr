@@ -4,6 +4,7 @@ import {
   handleAuthError,
   saveProductImage,
   deleteProductImage,
+  MAX_PRODUCT_IMAGE_SIZE_BYTES,
   StorageError,
   assertSafeOrigin,
   jsonPrivate,
@@ -53,6 +54,13 @@ export async function POST(request: Request) {
     if (!file || typeof file === "string") {
       return NextResponse.json(
         { ok: false, error: "No image file provided in 'file' or 'image' field" },
+        { status: 400 }
+      );
+    }
+
+    if (file.size > MAX_PRODUCT_IMAGE_SIZE_BYTES) {
+      return NextResponse.json(
+        { ok: false, error: "File size exceeds the 5 MB limit." },
         { status: 400 }
       );
     }
