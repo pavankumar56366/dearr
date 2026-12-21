@@ -3,35 +3,56 @@ import {
   isShiprocketConfigured,
   isShiprocketEnabled,
   checkCourierServiceability,
+  parseEstimatedDeliveryDays,
+  SHIPROCKET_UNAVAILABLE_MESSAGE,
 } from "@/lib/server/shiprocket";
-import { getClientIp } from "@/lib/server/security-log";
+import { getStoreSettings } from "@/lib/server/settings";
+import { getClientIp, logSecurityEvent } from "@/lib/server/security-log";
 
-// 30-minute in-memory cache for serviceability lookups per pincode + cod flag
+interface ServiceabilityResponseData {
+  ok: true;
+  serviceable: boolean;
+  deliveryPincode: string;
+  estimatedDeliveryDays?: number;
+  estimatedDeliveryDate?: string;
+  estimatedDeliveryText?: string;
+  courierName?: string;
+  recommendedCourier?: string;
+  codAvailable?: boolean;
+  message?: string;
+}
+
 interface CacheEntry {
   timestamp: number;
-  data: any;
+  ttlMs: number;
+  data: ServiceabilityResponseData;
 }
 
 const SERVICEABILITY_CACHE = new Map<string, CacheEntry>();
-const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const POSITIVE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes for verified deliverable pincodes
+const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes for unserviceable pincodes
 const MAX_CACHE_ENTRIES = 1000;
 
-function getCachedServiceability(key: string): any | null {
+function getCachedServiceability(key: string): ServiceabilityResponseData | null {
   const entry = SERVICEABILITY_CACHE.get(key);
   if (!entry) return null;
-  if (Date.now() - entry.timestamp > CACHE_TTL_MS) {
+  if (Date.now() - entry.timestamp > entry.ttlMs) {
     SERVICEABILITY_CACHE.delete(key);
     return null;
   }
   return entry.data;
 }
 
-function setCachedServiceability(key: string, data: any): void {
+function setCachedServiceability(
+  key: string,
+  data: ServiceabilityResponseData,
+  ttlMs: number
+): void {
   if (SERVICEABILITY_CACHE.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = SERVICEABILITY_CACHE.keys().next().value;
     if (oldestKey) SERVICEABILITY_CACHE.delete(oldestKey);
   }
-  SERVICEABILITY_CACHE.set(key, { timestamp: Date.now(), data });
+  SERVICEABILITY_CACHE.set(key, { timestamp: Date.now(), ttlMs, data });
 }
 
 // Bounded in-memory per-IP rate limiting: 60 requests per minute
@@ -65,22 +86,37 @@ function checkIpRateLimit(ip: string): boolean {
   return true;
 }
 
+function shiprocketUnavailableResponse(deliveryPincode: string) {
+  return NextResponse.json(
+    {
+      ok: false,
+      code: "SHIPROCKET_UNAVAILABLE",
+      retryAfterSeconds: 60,
+      deliveryPincode,
+      error: SHIPROCKET_UNAVAILABLE_MESSAGE,
+    },
+    { status: 503, headers: { "Retry-After": "60" } }
+  );
+}
+
 /**
  * GET /api/shipping/serviceability
- * Public endpoint to check deliverability and estimated delivery timeframe for an Indian PIN code.
+ * Checks real delivery serviceability and estimated delivery days via Shiprocket.
  *
- * Security & Data Privacy Constraints (A8):
+ * Security & Reliability Guarantees:
  * - Per-IP rate limiting (60 req/min)
- * - Server-side caching (~30 min per pincode + cod flag)
  * - Strict 6-digit Indian PIN code validation (/^[1-9][0-9]{5}$/)
- * - Response strictly limited to serviceable / estimated days / courier name
+ * - Caches ONLY real Shiprocket results (never outages or unconfigured states)
+ * - Fails closed with HTTP 503 + Retry-After: 60 when Shiprocket is down/unavailable
  * - NEVER leaks base courier rate, markup, or internal freight accounting
  */
 export async function GET(request: NextRequest) {
+  const ip = getClientIp(request);
+  const { searchParams } = new URL(request.url);
+  const deliveryPincode = (searchParams.get("pincode") || "").trim().replace(/\D/g, "");
+
   try {
     // 1. Per-IP Rate Limiting
-    const ip = getClientIp(request);
-
     if (!checkIpRateLimit(ip)) {
       return NextResponse.json(
         {
@@ -91,8 +127,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { searchParams } = new URL(request.url);
-    const deliveryPincode = (searchParams.get("pincode") || "").trim();
     const rawWeight = Number.parseFloat(searchParams.get("weight") || "0.5");
     const weightKg = Number.isFinite(rawWeight) ? Math.min(50, Math.max(0.05, rawWeight)) : 0.5;
     const isCod = searchParams.get("cod") === "true";
@@ -113,8 +147,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 3. Cache lookup (30 min per pincode + cod flag)
-    const cacheKey = `${deliveryPincode}:${isCod ? 1 : 0}`;
+    // 3. Cache lookup (only real Shiprocket results are cached)
+    const cacheKey = `${deliveryPincode}:${isCod ? 1 : 0}:${weightKg.toFixed(2)}`;
     const cached = getCachedServiceability(cacheKey);
     if (cached) {
       return NextResponse.json({
@@ -123,26 +157,27 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Default warehouse/store origin pincode
-    const pickupPincode = (
+    // 4. Fail closed if Shiprocket integration is not configured or disabled
+    if (!isShiprocketConfigured() || !isShiprocketEnabled()) {
+      return shiprocketUnavailableResponse(deliveryPincode);
+    }
+
+    // Default warehouse/store origin pincode (env first, then store settings, then default)
+    let pickupPincode = (
       process.env.SHIPROCKET_PICKUP_PINCODE ||
       process.env.DEFAULT_STORE_PINCODE ||
-      "560001"
+      ""
     ).trim();
-
-    // 4. Fallback if Shiprocket integration is not configured or disabled
-    if (!isShiprocketConfigured() || !isShiprocketEnabled()) {
-      const fallbackData = {
-        ok: true,
-        serviceable: true,
-        deliveryPincode,
-        estimatedDeliveryDays: 4,
-        estimatedDeliveryText: "3 to 5 business days",
-        courierName: "Standard Express Delivery",
-        recommendedCourier: "Standard Express Delivery",
-      };
-      setCachedServiceability(cacheKey, fallbackData);
-      return NextResponse.json(fallbackData);
+    if (!pickupPincode) {
+      try {
+        const settings = await getStoreSettings();
+        pickupPincode = (settings.postalCode || "").trim();
+      } catch {
+        // Fall through to default warehouse pincode
+      }
+    }
+    if (!/^[1-9][0-9]{5}$/.test(pickupPincode)) {
+      pickupPincode = "560001";
     }
 
     // 5. Live Shiprocket check
@@ -154,44 +189,68 @@ export async function GET(request: NextRequest) {
       declaredValue,
     });
 
-    const primaryCourier = result.availableCouriers?.[0];
-    const estimatedDays = primaryCourier?.estimated_delivery_days
-      ? Number(primaryCourier.estimated_delivery_days)
-      : 3;
+    if (!result.isServiceable || result.availableCouriers.length === 0) {
+      const unserviceableData: ServiceabilityResponseData = {
+        ok: true,
+        serviceable: false,
+        deliveryPincode,
+        message: "Delivery is currently not available to this PIN code.",
+      };
+      setCachedServiceability(cacheKey, unserviceableData, NEGATIVE_CACHE_TTL_MS);
+      return NextResponse.json(unserviceableData);
+    }
+
+    const primaryCourier =
+      (result.recommendedCourierId
+        ? result.availableCouriers.find(
+            (c) => c.courier_company_id === result.recommendedCourierId
+          )
+        : undefined) || result.availableCouriers[0];
+
+    const estimatedDays = parseEstimatedDeliveryDays(
+      primaryCourier?.estimated_delivery_days,
+      primaryCourier?.etd
+    );
+    const estimatedDeliveryDate =
+      typeof primaryCourier?.etd === "string" && primaryCourier.etd.trim()
+        ? primaryCourier.etd.trim()
+        : undefined;
     const courierName =
       result.recommendedCourierName ||
       primaryCourier?.courier_name ||
-      "Standard Courier";
+      "Courier Partner";
 
-    const responseData = {
+    const estimatedDeliveryText = estimatedDays
+      ? estimatedDeliveryDate
+        ? `${estimatedDays} ${estimatedDays === 1 ? "day" : "days"} (Est. ${estimatedDeliveryDate})`
+        : `${estimatedDays} ${estimatedDays === 1 ? "day" : "days"}`
+      : estimatedDeliveryDate;
+
+    const codAvailable = result.availableCouriers.some((c) => c.cod === 1);
+
+    const responseData: ServiceabilityResponseData = {
       ok: true,
-      serviceable: result.isServiceable,
+      serviceable: true,
       deliveryPincode,
-      estimatedDeliveryDays: estimatedDays,
-      estimatedDeliveryText: `${estimatedDays} to ${estimatedDays + 2} business days`,
+      ...(estimatedDays !== undefined ? { estimatedDeliveryDays: estimatedDays } : {}),
+      ...(estimatedDeliveryDate ? { estimatedDeliveryDate } : {}),
+      ...(estimatedDeliveryText ? { estimatedDeliveryText } : {}),
       courierName,
       recommendedCourier: courierName,
-      ...(result.isServiceable
-        ? {}
-        : { message: "Delivery is currently not available to this pincode." }),
+      codAvailable,
     };
 
-    setCachedServiceability(cacheKey, responseData);
+    setCachedServiceability(cacheKey, responseData, POSITIVE_CACHE_TTL_MS);
     return NextResponse.json(responseData);
-  } catch (err: any) {
-    console.error("[Shiprocket Serviceability API Error]:", err);
-    // Graceful fallback on network error/timeout (standard domestic delivery)
-    return NextResponse.json(
-      {
-        ok: true,
-        serviceable: true,
-        deliveryPincode: "",
-        estimatedDeliveryDays: 4,
-        estimatedDeliveryText: "3 to 5 business days",
-        courierName: "Standard Express Delivery",
-        recommendedCourier: "Standard Express Delivery",
-      },
-      { status: 200 }
-    );
+  } catch (err: unknown) {
+    logSecurityEvent({
+      event: "shiprocket_serviceability_unavailable",
+      severity: "warn",
+      route: "/api/shipping/serviceability",
+      ip,
+      reason: err instanceof Error ? err.message : "Shiprocket serviceability error",
+      statusCode: 503,
+    });
+    return shiprocketUnavailableResponse(deliveryPincode);
   }
 }

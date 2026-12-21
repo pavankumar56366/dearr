@@ -50,7 +50,10 @@ runTest("AddressForm and CheckoutPageClient have no demo address quick-fill butt
 runTest("Delivery address validation requires real 10-digit mobile and 6-digit PIN", () => {
   const validationCode = fs.readFileSync(path.join(ROOT, "src/lib/checkout-validation.ts"), "utf8");
   assert(validationCode.includes("/^[6-9]\\d{9}$/"), "Mobile number must require 10-digit regex starting with 6-9");
-  assert(validationCode.includes("/^\\d{6}$/"), "PIN code must require 6-digit regex");
+  assert(
+    validationCode.includes("/^[1-9][0-9]{5}$/") || validationCode.includes("/^\\d{6}$/"),
+    "PIN code must require 6-digit Indian PIN regex"
+  );
 });
 
 runTest("Server order route does not inject dummy defaults for missing shipping fields", () => {

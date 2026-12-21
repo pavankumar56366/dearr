@@ -3,7 +3,7 @@ import { assertSafeOrigin, getSession, handleAuthError } from "@/lib/server/auth
 import { getCartForUser } from "@/lib/server/cart";
 import { getCheckoutAttemptById } from "@/lib/server/checkout-attempt";
 import { checkRateLimit } from "@/lib/server/settings";
-import { getShippingQuote } from "@/lib/server/shipping-quote";
+import { getShippingQuote, type ShippingCartItem } from "@/lib/server/shipping-quote";
 import { getClientIp, logSecurityEvent } from "@/lib/server/security-log";
 
 /**
@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
     let subtotal = 0;
     let totalWeightKg = 0.5;
     let productCodFeeOverride: number | undefined;
-    let quoteItems: any[] | undefined;
+    let quoteItems: ShippingCartItem[] | undefined;
 
     const intentId =
       typeof payload.intentId === "string" && payload.intentId.trim() && payload.intentId.trim().length <= 100
@@ -73,14 +73,14 @@ export async function POST(request: NextRequest) {
       try {
         const attempt = await getCheckoutAttemptById(intentId);
         if (attempt && attempt.userId === session.sub && Array.isArray(attempt.checkoutData?.items)) {
-          const attItems = attempt.checkoutData.items;
+          const attItems = attempt.checkoutData.items as ShippingCartItem[];
           const attSub = Number(attempt.checkoutData.subtotal || 0);
           const attDisc = Number(attempt.checkoutData.discountAmount || 0);
           subtotal = Math.max(0, attSub - attDisc);
-          const itemCount = attItems.reduce((sum: number, it: any) => sum + Number(it.quantity || 1), 0);
+          const itemCount = attItems.reduce((sum: number, it) => sum + Number(it.quantity || 1), 0);
           totalWeightKg = Math.max(0.5, itemCount * 0.3);
           const codFees = attItems
-            .map((it: any) => it.codFee)
+            .map((it) => it.codFee)
             .filter((f: unknown): f is number => typeof f === "number" && !isNaN(f));
           if (codFees.length > 0) {
             productCodFeeOverride = Math.max(...codFees);
@@ -122,6 +122,21 @@ export async function POST(request: NextRequest) {
       productCodFeeOverride,
       cartItems: quoteItems,
     });
+
+    if (quote.serviceabilityStatus === "unavailable") {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "SHIPROCKET_UNAVAILABLE",
+          retryAfterSeconds: quote.retryAfterSeconds ?? 60,
+          error:
+            quote.ineligibilityReason ||
+            "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+          quote,
+        },
+        { status: 503, headers: { "Retry-After": String(quote.retryAfterSeconds ?? 60) } }
+      );
+    }
 
     return NextResponse.json({
       ok: true,

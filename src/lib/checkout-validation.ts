@@ -37,7 +37,7 @@ export const deliveryAddressSchema = z.object({
   postalCode: z
     .string()
     .trim()
-    .regex(/^\d{6}$/, "Please enter a valid 6-digit Indian PIN code (e.g. 560001)"),
+    .regex(/^[1-9][0-9]{5}$/, "Please enter a valid 6-digit Indian PIN code (e.g. 560001)"),
   country: z
     .string()
     .default("India"),

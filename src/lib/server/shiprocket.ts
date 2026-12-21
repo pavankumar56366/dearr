@@ -19,6 +19,56 @@ import crypto from "crypto";
 export const DEFAULT_SHIPROCKET_BASE_URL = "https://apiv2.shiprocket.in/v1/external";
 export const DEFAULT_PICKUP_LOCATION = "Primary";
 export const TOKEN_REFRESH_SAFETY_MARGIN_MS = 12 * 60 * 60 * 1000; // 12 hours before 10-day expiry
+export const DEFAULT_SHIPROCKET_TIMEOUT_MS = 10_000;
+export const SHIPROCKET_UNAVAILABLE_MESSAGE =
+  "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.";
+
+export function parseEstimatedDeliveryDays(
+  rawDays?: string | number | null,
+  etd?: string | null,
+  nowMs: number = Date.now()
+): number | undefined {
+  if (rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== "") {
+    const direct = Number(String(rawDays).trim());
+    if (Number.isFinite(direct) && direct >= 1 && direct <= 60) {
+      return Math.round(direct);
+    }
+    const rangeMatch = String(rawDays).trim().match(/^(\d{1,2})\s*[-–to]+\s*(\d{1,2})$/i);
+    if (rangeMatch) {
+      const high = Number(rangeMatch[2]);
+      if (Number.isFinite(high) && high >= 1 && high <= 60) {
+        return high;
+      }
+    }
+  }
+
+  if (etd && typeof etd === "string") {
+    const parsed = Date.parse(etd.trim());
+    if (Number.isFinite(parsed)) {
+      const diffDays = Math.ceil((parsed - nowMs) / (24 * 60 * 60 * 1000));
+      if (diffDays >= 1 && diffDays <= 60) {
+        return diffDays;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+export function isShiprocketUnserviceableError(err: unknown): boolean {
+  if (!(err instanceof ShiprocketError)) return false;
+  if (err.statusCode === 422) {
+    const text = `${err.message} ${JSON.stringify(err.data ?? "")}`;
+    return /postcode|pincode|postal|zip|serviceab|courier|deliver/i.test(text);
+  }
+  if (err.statusCode === 400 || err.statusCode === 404) {
+    const text = `${err.message} ${JSON.stringify(err.data ?? "")}`;
+    return /postcode|pincode|no courier|not serviceable|unserviceable|delivery.*not available|invalid.*delivery/i.test(
+      text
+    );
+  }
+  return false;
+}
 
 export class ShiprocketError extends Error {
   statusCode: number;
@@ -349,14 +399,29 @@ export async function getShiprocketAuthToken(): Promise<string> {
       }
 
       const baseUrl = getShiprocketBaseUrl();
-      const response = await fetch(`${baseUrl}/auth/login`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({ email, password }),
-      });
+      let response: Response;
+      try {
+        response = await fetch(`${baseUrl}/auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ email, password }),
+          signal: AbortSignal.timeout(DEFAULT_SHIPROCKET_TIMEOUT_MS),
+        });
+      } catch (fetchErr: unknown) {
+        const isTimeout =
+          fetchErr instanceof Error &&
+          (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError");
+        throw new ShiprocketError(
+          isTimeout
+            ? "Shiprocket authentication timed out"
+            : "Failed to reach Shiprocket authentication server",
+          503,
+          fetchErr instanceof Error ? fetchErr.message : undefined
+        );
+      }
 
       if (!response.ok) {
         let errMessage = `Shiprocket authentication failed with HTTP status ${response.status}`;
@@ -399,6 +464,7 @@ export async function getShiprocketAuthToken(): Promise<string> {
 
 interface ShiprocketFetchOptions extends RequestInit {
   retryOnUnauthorized?: boolean;
+  timeoutMs?: number;
 }
 
 /**
@@ -409,7 +475,7 @@ export async function shiprocketFetch<T>(
   endpoint: string,
   options: ShiprocketFetchOptions = {}
 ): Promise<T> {
-  const { retryOnUnauthorized = true, ...fetchOptions } = options;
+  const { retryOnUnauthorized = true, timeoutMs = DEFAULT_SHIPROCKET_TIMEOUT_MS, ...fetchOptions } = options;
   const baseUrl = getShiprocketBaseUrl();
   const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
   const url = `${baseUrl}${cleanEndpoint}`;
@@ -425,10 +491,25 @@ export async function shiprocketFetch<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(url, {
-    ...fetchOptions,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...fetchOptions,
+      headers,
+      signal: fetchOptions.signal ?? AbortSignal.timeout(timeoutMs),
+    });
+  } catch (fetchErr: unknown) {
+    const isTimeout =
+      fetchErr instanceof Error &&
+      (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError");
+    throw new ShiprocketError(
+      isTimeout
+        ? "Shiprocket request timed out"
+        : "Unable to connect to Shiprocket server",
+      503,
+      fetchErr instanceof Error ? fetchErr.message : undefined
+    );
+  }
 
   // Handle token expiration/revocation gracefully with a 1-time re-auth retry
   if (response.status === 401 && retryOnUnauthorized) {
@@ -481,19 +562,64 @@ export async function checkCourierServiceability(
     query.set("declared_value", String(params.declaredValue));
   }
 
-  const response = await shiprocketFetch<any>(`/courier/serviceability/?${query.toString()}`, {
-    method: "GET",
-  });
+  let response: {
+    status?: number;
+    status_code?: number;
+    message?: string;
+    data?: {
+      available_courier_companies?: ShiprocketCourierCompany[];
+      recommended_courier_company_id?: number;
+    };
+  };
 
-  const availableCouriers: ShiprocketCourierCompany[] =
-    response?.data?.available_courier_companies || [];
+  try {
+    response = await shiprocketFetch<typeof response>(
+      `/courier/serviceability/?${query.toString()}`,
+      {
+        method: "GET",
+      }
+    );
+  } catch (err: unknown) {
+    // Shiprocket returns HTTP 400/404/422 for invalid or unserviceable delivery postcodes.
+    // Treat those as a definitive "not serviceable" result, NOT a server outage.
+    if (isShiprocketUnserviceableError(err)) {
+      return {
+        isServiceable: false,
+        availableCouriers: [],
+        rawResponse: err instanceof ShiprocketError ? err.data : undefined,
+      };
+    }
+    throw err;
+  }
+
+  const rawCouriers = response?.data?.available_courier_companies;
+  const availableCouriers: ShiprocketCourierCompany[] = Array.isArray(rawCouriers)
+    ? rawCouriers.filter((c) => c && c.blocked !== 1)
+    : [];
+
+  // Guard against unexpected non-serviceability payloads returned with HTTP 200 (e.g. { status: 404 })
+  if (
+    availableCouriers.length === 0 &&
+    response?.status !== undefined &&
+    response.status !== 200 &&
+    response.status !== 404
+  ) {
+    const msg = response.message || `Unexpected Shiprocket serviceability status ${response.status}`;
+    if (!/postcode|pincode|serviceab|courier|deliver/i.test(msg)) {
+      throw new ShiprocketError(msg, response.status >= 500 ? response.status : 503, response);
+    }
+  }
 
   const isServiceable = availableCouriers.length > 0;
   let recommendedCourierId: number | undefined;
   let recommendedCourierName: string | undefined;
 
   if (isServiceable) {
-    const recommended = availableCouriers[0];
+    const preferredId = response?.data?.recommended_courier_company_id;
+    const recommended =
+      (preferredId
+        ? availableCouriers.find((c) => c.courier_company_id === preferredId)
+        : undefined) || availableCouriers[0];
     recommendedCourierId = recommended.courier_company_id;
     recommendedCourierName = recommended.courier_name;
   }

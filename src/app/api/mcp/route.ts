@@ -229,6 +229,7 @@ async function executeMcpTool(
               {
                 deliveryPincode: quote.deliveryPincode,
                 serviceable: quote.serviceable,
+                serviceabilityStatus: quote.serviceabilityStatus ?? (quote.serviceable ? "serviceable" : "unserviceable"),
                 paymentMethod: quote.paymentMethod,
                 isCodEligible: quote.isCodEligible,
                 ineligibilityReason: quote.ineligibilityReason || null,

@@ -66,6 +66,40 @@ async function runTests() {
   const { findProductById } = await import("../src/lib/server/product");
   const { createSessionToken } = await import("../src/lib/server/auth");
   const { updateStoreSettings } = await import("../src/lib/server/settings");
+  const { setShiprocketMockTokenForTesting, resetShiprocketAuthCacheForTesting } = await import("../src/lib/server/shiprocket");
+  const { clearShippingQuoteCacheForTesting } = await import("../src/lib/server/shipping-quote");
+
+  // Stub Shiprocket serviceability deterministically in CI (no live credentials)
+  const origFetch = globalThis.fetch;
+  const origShiprocketEnv = {
+    SHIPROCKET_ENABLED: process.env.SHIPROCKET_ENABLED,
+    SHIPROCKET_EMAIL: process.env.SHIPROCKET_EMAIL,
+    SHIPROCKET_PASSWORD: process.env.SHIPROCKET_PASSWORD,
+    SHIPROCKET_PICKUP_PINCODE: process.env.SHIPROCKET_PICKUP_PINCODE,
+  };
+  process.env.SHIPROCKET_ENABLED = "true";
+  process.env.SHIPROCKET_EMAIL = "ci-mock@example.com";
+  process.env.SHIPROCKET_PASSWORD = "ci-mock-password";
+  process.env.SHIPROCKET_PICKUP_PINCODE = "560001";
+  setShiprocketMockTokenForTesting("ci-mock-token", 24);
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("shiprocket.in/v1/external/courier/serviceability")) {
+      return new Response(
+        JSON.stringify({
+          status: 200,
+          data: {
+            recommended_courier_company_id: 1,
+            available_courier_companies: [
+              { courier_company_id: 1, courier_name: "CI Mock Courier", rate: 50, etd: "Dec 26, 2026", estimated_delivery_days: "4", cod: 1 },
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return origFetch(input, init);
+  };
 
   let passed = 0;
   let failed = 0;
@@ -524,6 +558,13 @@ async function runTests() {
     }
   } finally {
     await pool.end();
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(origShiprocketEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetShiprocketAuthCacheForTesting();
+    clearShippingQuoteCacheForTesting();
     process.exit(failed > 0 ? 1 : 0);
   }
 }
