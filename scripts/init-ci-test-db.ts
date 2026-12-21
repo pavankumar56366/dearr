@@ -55,11 +55,11 @@ async function main() {
   const tableNames = existingTables.map((t: any) => Object.values(t)[0]);
   console.log(`Existing tables in ${database}: ${tableNames.length}`);
 
-  // 4. Apply all migration files in sequence if not already fully applied
+  // 4. Apply all forward migration files in sequence (exclude *_rollback_*.sql)
   const migrationsDir = path.resolve(process.cwd(), "database/migrations");
   const migrationFiles = fs
     .readdirSync(migrationsDir)
-    .filter((f) => /^0\d+_.*\.sql$/.test(f))
+    .filter((f) => /^0\d+_.*\.sql$/.test(f) && !/_rollback_/i.test(f))
     .sort();
 
   if (tableNames.length === 0) {

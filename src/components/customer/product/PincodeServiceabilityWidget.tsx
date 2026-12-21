@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   MapPinIcon,
   TruckIcon,
@@ -9,24 +9,17 @@ import {
 } from "@/components/customer/Icons";
 
 const STORAGE_KEY = "dearr_delivery_pincode";
-
-interface CourierOption {
-  courierCompanyId: number;
-  courierName: string;
-  rate?: number;
-  etd?: string;
-  estimatedDeliveryDays?: string | number;
-  cod?: number;
-  rating?: number;
-}
+const UNAVAILABLE_FALLBACK_MESSAGE =
+  "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.";
 
 interface ServiceabilityData {
   serviceable: boolean;
   deliveryPincode: string;
   estimatedDeliveryDays?: number | string;
+  estimatedDeliveryDate?: string;
   estimatedDeliveryText?: string;
   recommendedCourier?: string;
-  availableCouriers?: CourierOption[];
+  codAvailable?: boolean;
   message?: string;
 }
 
@@ -46,65 +39,132 @@ export function PincodeServiceabilityWidget({
   const [pincode, setPincode] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ServiceabilityData | null>(null);
+  const [unavailableError, setUnavailableError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Check deliverability against server API
-  const checkPincode = async (code: string) => {
-    const clean = code.trim().replace(/\D/g, "");
-    if (!/^[1-9][0-9]{5}$/.test(clean)) {
-      setError("Please enter a valid 6-digit Indian PIN code");
+  // Check deliverability against live Shiprocket API endpoint
+  const checkPincode = useCallback(
+    async (code: string) => {
+      const clean = code.trim().replace(/\D/g, "");
+      if (!/^[1-9][0-9]{5}$/.test(clean)) {
+        setError("Please enter a valid 6-digit Indian PIN code (cannot start with 0).");
+        setUnavailableError(null);
+        setResult(null);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+      setUnavailableError(null);
       setResult(null);
-      return;
-    }
 
-    setLoading(true);
-    setError(null);
+      try {
+        const res = await fetch(
+          `/api/shipping/serviceability?pincode=${encodeURIComponent(
+            clean
+          )}&weight=${encodeURIComponent(productWeightKg)}`,
+          { cache: "no-store" }
+        );
+        const data = await res.json().catch(() => null);
 
-    try {
-      const res = await fetch(
-        `/api/shipping/serviceability?pincode=${encodeURIComponent(
-          clean
-        )}&weight=${encodeURIComponent(productWeightKg)}`
-      );
-      const data = await res.json();
-
-      if (res.ok && data.ok) {
-        setResult(data);
-        setError(null);
-        try {
-          localStorage.setItem(STORAGE_KEY, clean);
-        } catch {
-          // Ignore localStorage errors
+        if (res.status === 503 || data?.code === "SHIPROCKET_UNAVAILABLE") {
+          setUnavailableError(data?.error || UNAVAILABLE_FALLBACK_MESSAGE);
+          setResult(null);
+          return;
         }
-      } else {
+
+        if (res.status === 429) {
+          setUnavailableError(
+            data?.error || "Too many checks right now. Please wait a moment and try again after 1 minute."
+          );
+          setResult(null);
+          return;
+        }
+
+        if (res.ok && data?.ok && typeof data.serviceable === "boolean") {
+          setResult(data as ServiceabilityData);
+          setError(null);
+          setUnavailableError(null);
+          try {
+            if (data.serviceable) {
+              localStorage.setItem(STORAGE_KEY, clean);
+            } else if (localStorage.getItem(STORAGE_KEY) === clean) {
+              localStorage.removeItem(STORAGE_KEY);
+            }
+          } catch {
+            // Ignore localStorage errors
+          }
+          return;
+        }
+
         setError(data?.error || "Unable to check serviceability for this PIN code.");
         setResult(null);
+      } catch (err) {
+        console.error("[Pincode Serviceability Check Error]", err);
+        setUnavailableError(UNAVAILABLE_FALLBACK_MESSAGE);
+        setResult(null);
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      console.error("[Pincode Serviceability Check Error]", err);
-      setError("Connection error. Standard delivery is available across India.");
-      setResult({
-        serviceable: true,
-        deliveryPincode: clean,
-        estimatedDeliveryText: "3 to 5 business days",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [productWeightKg]
+  );
 
-  // Load saved PIN code on mount
+  // Load saved verified PIN code once on mount
   useEffect(() => {
+    let isCurrent = true;
+    let saved: string | null = null;
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && /^[1-9][0-9]{5}$/.test(saved)) {
-        setPincode(saved);
-        checkPincode(saved);
-      }
+      saved = localStorage.getItem(STORAGE_KEY);
     } catch {
-      // Ignore
+      return;
     }
-  }, []);
+    if (!saved || !/^[1-9][0-9]{5}$/.test(saved)) return;
+
+    const clean = saved;
+    fetch(
+      `/api/shipping/serviceability?pincode=${encodeURIComponent(
+        clean
+      )}&weight=${encodeURIComponent(productWeightKg)}`,
+      { cache: "no-store" }
+    )
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        return { res, data };
+      })
+      .then(({ res, data }) => {
+        if (!isCurrent) return;
+        setPincode(clean);
+        if (res.status === 503 || res.status === 429 || data?.code === "SHIPROCKET_UNAVAILABLE") {
+          setUnavailableError(data?.error || UNAVAILABLE_FALLBACK_MESSAGE);
+          setResult(null);
+          return;
+        }
+        if (res.ok && data?.ok && typeof data.serviceable === "boolean") {
+          setResult(data as ServiceabilityData);
+          if (!data.serviceable) {
+            try {
+              if (localStorage.getItem(STORAGE_KEY) === clean) {
+                localStorage.removeItem(STORAGE_KEY);
+              }
+            } catch {
+              // Ignore
+            }
+          }
+          return;
+        }
+        setError(data?.error || "Unable to check serviceability for this PIN code.");
+      })
+      .catch(() => {
+        if (!isCurrent) return;
+        setPincode(clean);
+        setUnavailableError(UNAVAILABLE_FALLBACK_MESSAGE);
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [productWeightKg]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,6 +174,7 @@ export function PincodeServiceabilityWidget({
   const handleReset = () => {
     setResult(null);
     setError(null);
+    setUnavailableError(null);
     setPincode("");
     try {
       localStorage.removeItem(STORAGE_KEY);
@@ -122,20 +183,21 @@ export function PincodeServiceabilityWidget({
     }
   };
 
-  // Calculate estimated delivery date
-  const getEstimatedDateText = () => {
+  const getEstimatedDeliveryDisplay = () => {
     if (result?.estimatedDeliveryText) {
       return result.estimatedDeliveryText;
     }
-    const days = Number(result?.estimatedDeliveryDays) || 3;
-    const targetDate = new Date();
-    targetDate.setDate(targetDate.getDate() + days);
-    return targetDate.toLocaleDateString("en-IN", {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    });
+    const days = Number(result?.estimatedDeliveryDays);
+    if (Number.isFinite(days) && days > 0) {
+      return `${days} ${days === 1 ? "day" : "days"}`;
+    }
+    if (result?.estimatedDeliveryDate) {
+      return result.estimatedDeliveryDate;
+    }
+    return null;
   };
+
+  const estimatedDisplay = getEstimatedDeliveryDisplay();
 
   return (
     <div
@@ -171,11 +233,13 @@ export function PincodeServiceabilityWidget({
               />
               <input
                 type="text"
+                inputMode="numeric"
                 value={pincode}
                 onChange={(e) => {
                   const val = e.target.value.replace(/\D/g, "").slice(0, 6);
                   setPincode(val);
                   if (error) setError(null);
+                  if (unavailableError) setUnavailableError(null);
                 }}
                 placeholder="Enter 6-digit delivery PIN"
                 maxLength={6}
@@ -197,50 +261,76 @@ export function PincodeServiceabilityWidget({
           </div>
 
           {error && (
-            <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 pt-0.5">
+            <p
+              role="alert"
+              className="text-[11px] text-red-600 font-medium flex items-center gap-1 pt-0.5"
+            >
               <AlertCircleIcon size={12} className="shrink-0" />
               <span>{error}</span>
             </p>
           )}
 
+          {unavailableError && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-1.5"
+            >
+              <p className="text-[11px] font-semibold flex items-start gap-1.5">
+                <AlertCircleIcon size={13} className="text-amber-600 shrink-0 mt-0.5" />
+                <span>{unavailableError}</span>
+              </p>
+              <button
+                type="button"
+                onClick={() => checkPincode(pincode)}
+                disabled={loading || pincode.length !== 6}
+                className="text-[11px] font-bold text-amber-900 underline hover:text-amber-950 disabled:opacity-50 cursor-pointer"
+              >
+                Try Again
+              </button>
+            </div>
+          )}
+
           <p className="text-[11px] text-neutral-400 flex items-center gap-1">
-            <span>Enter your PIN code to check courier serviceability and estimated arrival.</span>
+            <span>Enter your PIN code to check live delivery availability and estimated days.</span>
           </p>
         </form>
       ) : (
         <div className="mt-3 space-y-2">
           {result.serviceable ? (
             <div className="space-y-2 text-xs">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 text-emerald-800 font-bold">
-                  <span className="w-4 h-4 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700">
+                  <span className="w-4 h-4 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
                     <CheckIcon size={11} />
                   </span>
-                  <span>Delivery available to {result.deliveryPincode}</span>
+                  <span>Deliverable to {result.deliveryPincode}</span>
                 </div>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Serviceable
+                  Deliverable
                 </span>
               </div>
 
               <div className="p-2.5 rounded-xl bg-neutral-50/80 border border-neutral-100 text-neutral-700 space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-neutral-500">Estimated Delivery:</span>
-                  <span className="font-bold text-neutral-900">
-                    {getEstimatedDateText()}
-                  </span>
-                </div>
+                {estimatedDisplay && (
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-neutral-500">Estimated Delivery:</span>
+                    <span className="font-bold text-neutral-900 text-right">
+                      {estimatedDisplay}
+                    </span>
+                  </div>
+                )}
                 {result.recommendedCourier && (
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="text-neutral-500">Courier Partner:</span>
-                    <span className="font-semibold text-neutral-800">
+                    <span className="font-semibold text-neutral-800 text-right">
                       {result.recommendedCourier}
                     </span>
                   </div>
                 )}
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-neutral-500">Dispatch Speed:</span>
-                  <span className="font-semibold text-emerald-700">
+                  <span className="font-semibold text-emerald-700 text-right">
                     {dispatchTimelineText ||
                       (dispatchLeadDays
                         ? `Ships in ${dispatchLeadDays} business days`
@@ -249,24 +339,41 @@ export function PincodeServiceabilityWidget({
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 text-[11px] text-neutral-500 pt-1">
-                <span className="flex items-center gap-1">
-                  <span className="text-emerald-600 font-bold">✓</span> Free Shipping Eligible
-                </span>
-                <span className="text-neutral-300">•</span>
+              <div className="flex items-center flex-wrap gap-3 text-[11px] text-neutral-500 pt-1">
+                {typeof result.codAvailable === "boolean" && (
+                  <>
+                    <span className="flex items-center gap-1">
+                      <span
+                        className={`font-bold ${
+                          result.codAvailable ? "text-emerald-600" : "text-neutral-400"
+                        }`}
+                      >
+                        {result.codAvailable ? "✓" : "•"}
+                      </span>
+                      {result.codAvailable ? "COD Available" : "Prepaid Only"}
+                    </span>
+                    <span className="text-neutral-300">•</span>
+                  </>
+                )}
                 <span className="flex items-center gap-1">
                   <span className="text-emerald-600 font-bold">✓</span> Real-Time Tracking
                 </span>
               </div>
             </div>
           ) : (
-            <div className="space-y-1.5 text-xs text-amber-900">
-              <div className="flex items-center gap-1.5 font-bold">
-                <AlertCircleIcon size={14} className="text-amber-600 shrink-0" />
-                <span>Limited courier reach for {result.deliveryPincode}</span>
+            <div className="space-y-1.5 text-xs" role="alert">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 font-bold text-red-700">
+                  <AlertCircleIcon size={14} className="text-red-600 shrink-0" />
+                  <span>Not deliverable to {result.deliveryPincode}</span>
+                </div>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
+                  Not Deliverable
+                </span>
               </div>
               <p className="text-[11px] text-neutral-600 leading-relaxed">
-                Standard parcel shipping may take 5–7 business days to this location.
+                {result.message ||
+                  "Delivery is currently not available to this PIN code. Please enter a different PIN code."}
               </p>
             </div>
           )}

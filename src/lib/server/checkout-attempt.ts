@@ -1028,6 +1028,13 @@ export async function createBuyNowCheckoutAttempt(
         cartItems: preparedItems,
       });
       if (!shippingQuote.serviceable) {
+        if (shippingQuote.serviceabilityStatus === "unavailable") {
+          throw new CheckoutAttemptError(
+            shippingQuote.ineligibilityReason ||
+              "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+            503
+          );
+        }
         throw new CheckoutAttemptError(
           "The delivery pincode is not serviceable by courier. Please change your delivery address.",
           400
@@ -1208,6 +1215,13 @@ export async function repriceAndSyncCheckoutAttempt(
     });
 
     if (!shippingQuote.serviceable) {
+      if (shippingQuote.serviceabilityStatus === "unavailable") {
+        throw new CheckoutAttemptError(
+          shippingQuote.ineligibilityReason ||
+            "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+          503
+        );
+      }
       throw new CheckoutAttemptError(
         "The delivery pincode is not serviceable by courier. Please change your delivery address.",
         400

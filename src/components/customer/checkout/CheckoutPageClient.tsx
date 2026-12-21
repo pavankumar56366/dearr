@@ -168,17 +168,21 @@ export default function CheckoutPageClient() {
     feedbackReasons?: string[];
   }>({ freeShippingThreshold: 0, defaultShippingFee: 50, codMaxOrderValue: 1500, codMinimumFee: 50 });
 
-  const [shippingQuote, setShippingQuote] = useState<{
-    serviceable: boolean;
-    finalCustomerShippingFee: number;
-    baseCourierAmount: number;
-    codFeeAmount: number;
-    markupAmount: number;
-    rateSource: string;
-    courierName?: string;
-    estimatedDeliveryText?: string;
-    isCodEligible?: boolean;
-    ineligibilityReason?: string;
+  const [shippingQuoteEntry, setShippingQuoteEntry] = useState<{
+    key: string;
+    quote: {
+      serviceable: boolean;
+      serviceabilityStatus?: "serviceable" | "unserviceable" | "unavailable";
+      finalCustomerShippingFee: number;
+      baseCourierAmount: number;
+      codFeeAmount: number;
+      markupAmount: number;
+      rateSource: string;
+      courierName?: string;
+      estimatedDeliveryText?: string;
+      isCodEligible?: boolean;
+      ineligibilityReason?: string;
+    };
   } | null>(null);
 
   // Recovery sheet state
@@ -299,38 +303,87 @@ export default function CheckoutPageClient() {
   const activeHasUnavailableItems = intentData ? false : hasUnavailableItems;
 
   // Real-time server quote fetch based on delivery PIN code & payment method
+  const cleanQuotePincode = (address.postalCode || "").trim().replace(/\D/g, "");
+  const isQuotePincodeValid =
+    cleanQuotePincode.length === 6 && /^[1-9][0-9]{5}$/.test(cleanQuotePincode);
+  const netQuoteSubtotal = Math.max(0, activeSubtotal - activeDiscount);
+  const quoteRequestKey = isQuotePincodeValid
+    ? `${cleanQuotePincode}:${paymentMethod}:${netQuoteSubtotal}:${intentId || ""}`
+    : "";
+
   useEffect(() => {
-    const pincode = (address.postalCode || "").trim().replace(/\D/g, "");
-    if (pincode.length !== 6 || !/^[1-9][0-9]{5}$/.test(pincode)) {
-      setShippingQuote(null);
+    if (!isQuotePincodeValid || !quoteRequestKey) {
       return;
     }
 
     let isCurrent = true;
-    const netAmount = Math.max(0, activeSubtotal - activeDiscount);
+    const reqKey = quoteRequestKey;
     fetch("/api/shipping/quote", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      cache: "no-store",
       body: JSON.stringify({
-        deliveryPincode: pincode,
+        deliveryPincode: cleanQuotePincode,
         paymentMethod,
-        subtotal: netAmount,
+        subtotal: netQuoteSubtotal,
         ...(intentId ? { intentId } : {}),
       }),
     })
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        return { res, data };
+      })
+      .then(({ res, data }) => {
         if (!isCurrent) return;
-        if (data.ok && data.quote) {
-          setShippingQuote(data.quote);
+        if (res.status === 503 || data?.code === "SHIPROCKET_UNAVAILABLE") {
+          setShippingQuoteEntry({
+            key: reqKey,
+            quote: data?.quote || {
+              serviceable: false,
+              serviceabilityStatus: "unavailable",
+              finalCustomerShippingFee: 0,
+              baseCourierAmount: 0,
+              codFeeAmount: 0,
+              markupAmount: 0,
+              rateSource: "fallback",
+              ineligibilityReason:
+                data?.error ||
+                "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+            },
+          });
+          return;
+        }
+        if (res.ok && data?.ok && data.quote) {
+          setShippingQuoteEntry({ key: reqKey, quote: data.quote });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!isCurrent) return;
+        setShippingQuoteEntry({
+          key: reqKey,
+          quote: {
+            serviceable: false,
+            serviceabilityStatus: "unavailable",
+            finalCustomerShippingFee: 0,
+            baseCourierAmount: 0,
+            codFeeAmount: 0,
+            markupAmount: 0,
+            rateSource: "fallback",
+            ineligibilityReason:
+              "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+          },
+        });
+      });
 
     return () => {
       isCurrent = false;
     };
-  }, [address.postalCode, paymentMethod, activeSubtotal, activeDiscount, intentId]);
+  }, [cleanQuotePincode, isQuotePincodeValid, netQuoteSubtotal, paymentMethod, intentId, quoteRequestKey]);
+
+  const shippingQuote =
+    quoteRequestKey && shippingQuoteEntry?.key === quoteRequestKey
+      ? shippingQuoteEntry.quote
+      : null;
 
   const netActiveSubtotal = Math.max(0, activeSubtotal - activeDiscount);
   const freeShippingThreshold = Number(storeSettings.freeShippingThreshold ?? 0);
@@ -563,7 +616,14 @@ export default function CheckoutPageClient() {
     }
 
     if (shippingQuote && shippingQuote.serviceable === false) {
-      setAlertNotice("Delivery is not available to this pincode. Please change your delivery address to proceed.");
+      if (shippingQuote.serviceabilityStatus === "unavailable") {
+        setAlertNotice(
+          shippingQuote.ineligibilityReason ||
+            "Unable to verify delivery right now. Please wait a moment and try again after 1 minute."
+        );
+      } else {
+        setAlertNotice("Delivery is not available to this pincode. Please change your delivery address to proceed.");
+      }
       setCurrentStep("delivery");
       return;
     }
@@ -920,16 +980,22 @@ export default function CheckoutPageClient() {
           submitInFlightRef.current = false;
           setIsProcessing(false);
           if (typeof data.newShippingFee === "number") {
-            setShippingQuote((prev) =>
-              prev
-                ? { ...prev, finalCustomerShippingFee: data.newShippingFee }
+            setShippingQuoteEntry((prev) =>
+              prev && prev.key === quoteRequestKey
+                ? {
+                    key: prev.key,
+                    quote: { ...prev.quote, finalCustomerShippingFee: data.newShippingFee },
+                  }
                 : {
-                    serviceable: true,
-                    finalCustomerShippingFee: data.newShippingFee,
-                    baseCourierAmount: data.newShippingFee,
-                    codFeeAmount: 0,
-                    markupAmount: 0,
-                    rateSource: "updated",
+                    key: quoteRequestKey,
+                    quote: {
+                      serviceable: true,
+                      finalCustomerShippingFee: data.newShippingFee,
+                      baseCourierAmount: data.newShippingFee,
+                      codFeeAmount: 0,
+                      markupAmount: 0,
+                      rateSource: "updated",
+                    },
                   }
             );
           }
@@ -987,6 +1053,7 @@ export default function CheckoutPageClient() {
     intentData,
     activeShippingFee,
     shippingQuote,
+    quoteRequestKey,
   ]);
 
   // Reset to delivery step

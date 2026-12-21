@@ -689,6 +689,20 @@ export async function createOrderFromCart(
       weightKg: totalWeightKg,
     });
 
+    if (!shippingQuote.serviceable) {
+      if (shippingQuote.serviceabilityStatus === "unavailable") {
+        throw new OrderValidationError(
+          shippingQuote.ineligibilityReason ||
+            "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+          503
+        );
+      }
+      throw new OrderValidationError(
+        "The delivery pincode is not serviceable by courier. Please change your delivery address.",
+        400
+      );
+    }
+
     if (isCod && !shippingQuote.isCodEligible) {
       throw new OrderValidationError(
         shippingQuote.ineligibilityReason || "Cash on Delivery is not available for this order.",
@@ -1138,6 +1152,20 @@ export async function createOrderFromBuyNow(
       paymentMethod: isCod ? "cod" : "prepaid",
       weightKg: totalWeightKg,
     });
+
+    if (!shippingQuote.serviceable) {
+      if (shippingQuote.serviceabilityStatus === "unavailable") {
+        throw new OrderValidationError(
+          shippingQuote.ineligibilityReason ||
+            "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+          503
+        );
+      }
+      throw new OrderValidationError(
+        "The delivery pincode is not serviceable by courier. Please change your delivery address.",
+        400
+      );
+    }
 
     if (isCod && !shippingQuote.isCodEligible) {
       throw new OrderValidationError(

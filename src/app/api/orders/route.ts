@@ -188,12 +188,27 @@ export async function POST(request: NextRequest) {
         });
 
         if (!shippingQuote.serviceable) {
+          const isUnavailable = shippingQuote.serviceabilityStatus === "unavailable";
           return NextResponse.json(
             {
               ok: false,
-              error: "The delivery pincode is not serviceable by courier. Please change your delivery address.",
+              ...(isUnavailable
+                ? {
+                    code: "SHIPROCKET_UNAVAILABLE",
+                    retryAfterSeconds: shippingQuote.retryAfterSeconds ?? 60,
+                  }
+                : {}),
+              error: isUnavailable
+                ? shippingQuote.ineligibilityReason ||
+                  "Unable to verify delivery right now. Please wait a moment and try again after 1 minute."
+                : "The delivery pincode is not serviceable by courier. Please change your delivery address.",
             },
-            { status: 400 }
+            {
+              status: isUnavailable ? 503 : 400,
+              ...(isUnavailable
+                ? { headers: { "Retry-After": String(shippingQuote.retryAfterSeconds ?? 60) } }
+                : {}),
+            }
           );
         }
 
@@ -300,12 +315,27 @@ export async function POST(request: NextRequest) {
         });
 
         if (!shippingQuote.serviceable) {
+          const isUnavailable = shippingQuote.serviceabilityStatus === "unavailable";
           return NextResponse.json(
             {
               ok: false,
-              error: "The delivery pincode is not serviceable by courier. Please change your delivery address.",
+              ...(isUnavailable
+                ? {
+                    code: "SHIPROCKET_UNAVAILABLE",
+                    retryAfterSeconds: shippingQuote.retryAfterSeconds ?? 60,
+                  }
+                : {}),
+              error: isUnavailable
+                ? shippingQuote.ineligibilityReason ||
+                  "Unable to verify delivery right now. Please wait a moment and try again after 1 minute."
+                : "The delivery pincode is not serviceable by courier. Please change your delivery address.",
             },
-            { status: 400 }
+            {
+              status: isUnavailable ? 503 : 400,
+              ...(isUnavailable
+                ? { headers: { "Retry-After": String(shippingQuote.retryAfterSeconds ?? 60) } }
+                : {}),
+            }
           );
         }
 

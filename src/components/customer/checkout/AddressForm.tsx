@@ -46,53 +46,102 @@ export default function AddressForm({
   const hasSavedAddresses = savedAddresses.length > 0;
   const isEnteringNewAddress = !hasSavedAddresses || selectedAddressId === "new";
 
-  const [pincodeStatus, setPincodeStatus] = React.useState<{
-    loading: boolean;
-    serviceable?: boolean;
+  const [pincodeResult, setPincodeResult] = React.useState<{
+    pincode: string;
+    attempt: number;
+    status: "deliverable" | "unserviceable" | "unavailable";
     message?: string;
   } | null>(null);
+  const [pincodeRetryTick, setPincodeRetryTick] = React.useState(0);
+
+  const cleanPostalCode = (values.postalCode || "").trim();
+  const isValidPostalCodeFormat =
+    cleanPostalCode.length === 6 && /^[1-9][0-9]{5}$/.test(cleanPostalCode);
 
   React.useEffect(() => {
-    const code = (values.postalCode || "").trim();
-    if (code.length === 6 && /^[1-9][0-9]{5}$/.test(code)) {
-      let isCurrent = true;
-      setPincodeStatus({ loading: true });
-      fetch(`/api/shipping/serviceability?pincode=${encodeURIComponent(code)}`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (!isCurrent) return;
-          if (data.ok && data.serviceable) {
-            const etd = data.availableCouriers?.[0]?.etd || data.estimatedDeliveryText || "3–5 days";
-            const courier = data.recommendedCourier || "Express Delivery";
-            setPincodeStatus({
-              loading: false,
-              serviceable: true,
-              message: `Delivery available via ${courier} (Est. ${etd})`,
-            });
-          } else {
-            setPincodeStatus({
-              loading: false,
-              serviceable: false,
-              message: "Standard delivery available",
-            });
-          }
-        })
-        .catch(() => {
-          if (isCurrent) {
-            setPincodeStatus({
-              loading: false,
-              serviceable: true,
-              message: "Domestic delivery available across India",
-            });
-          }
+    if (!isValidPostalCodeFormat) return;
+    let isCurrent = true;
+    const code = cleanPostalCode;
+    const attempt = pincodeRetryTick;
+
+    fetch(`/api/shipping/serviceability?pincode=${encodeURIComponent(code)}`, {
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        return { res, data };
+      })
+      .then(({ res, data }) => {
+        if (!isCurrent) return;
+        if (res.status === 503 || res.status === 429 || data?.code === "SHIPROCKET_UNAVAILABLE") {
+          setPincodeResult({
+            pincode: code,
+            attempt,
+            status: "unavailable",
+            message:
+              data?.error ||
+              "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+          });
+          return;
+        }
+        if (res.ok && data?.ok && data.serviceable === true) {
+          const eta = data.estimatedDeliveryText || data.estimatedDeliveryDate;
+          const courier = data.recommendedCourier || data.courierName;
+          const parts = ["Deliverable"];
+          if (courier) parts.push(`via ${courier}`);
+          if (eta) parts.push(`— Est. ${eta}`);
+          setPincodeResult({
+            pincode: code,
+            attempt,
+            status: "deliverable",
+            message: parts.join(" "),
+          });
+          return;
+        }
+        if (res.ok && data?.ok && data.serviceable === false) {
+          setPincodeResult({
+            pincode: code,
+            attempt,
+            status: "unserviceable",
+            message:
+              data.message ||
+              `Not deliverable to ${code}. Please enter a different PIN code.`,
+          });
+          return;
+        }
+        setPincodeResult({
+          pincode: code,
+          attempt,
+          status: "unavailable",
+          message:
+            data?.error ||
+            "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
         });
-      return () => {
-        isCurrent = false;
-      };
-    } else {
-      setPincodeStatus(null);
-    }
-  }, [values.postalCode]);
+      })
+      .catch(() => {
+        if (isCurrent) {
+          setPincodeResult({
+            pincode: code,
+            attempt,
+            status: "unavailable",
+            message:
+              "Unable to verify delivery right now. Please wait a moment and try again after 1 minute.",
+          });
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [cleanPostalCode, isValidPostalCodeFormat, pincodeRetryTick]);
+
+  const pincodeStatus = !isValidPostalCodeFormat
+    ? null
+    : pincodeResult &&
+      pincodeResult.pincode === cleanPostalCode &&
+      pincodeResult.attempt === pincodeRetryTick
+    ? pincodeResult
+    : { status: "loading" as const, message: undefined };
 
   return (
     <section
@@ -515,17 +564,42 @@ export default function AddressForm({
                     <span>{errors.postalCode}</span>
                   </p>
                 )}
-                {pincodeStatus?.loading && (
+                {pincodeStatus?.status === "loading" && (
                   <p className="text-[11px] text-neutral-500 flex items-center gap-1 mt-1">
                     <span className="inline-block w-2.5 h-2.5 border-2 border-neutral-400 border-t-neutral-800 rounded-full animate-spin" />
-                    <span>Checking courier serviceability...</span>
+                    <span>Checking live courier serviceability...</span>
                   </p>
                 )}
-                {!pincodeStatus?.loading && pincodeStatus?.serviceable && !errors.postalCode && (
+                {pincodeStatus?.status === "deliverable" && !errors.postalCode && (
                   <p className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1 mt-1">
                     <CheckIcon size={12} className="shrink-0" />
                     <span>{pincodeStatus.message}</span>
                   </p>
+                )}
+                {pincodeStatus?.status === "unserviceable" && !errors.postalCode && (
+                  <p
+                    role="alert"
+                    className="text-[11px] text-red-600 font-semibold flex items-center gap-1 mt-1"
+                  >
+                    <AlertCircleIcon size={12} className="shrink-0" />
+                    <span>{pincodeStatus.message}</span>
+                  </p>
+                )}
+                {pincodeStatus?.status === "unavailable" && !errors.postalCode && (
+                  <div
+                    role="status"
+                    className="text-[11px] text-amber-800 font-medium flex flex-wrap items-center gap-1.5 mt-1"
+                  >
+                    <AlertCircleIcon size={12} className="text-amber-600 shrink-0" />
+                    <span>{pincodeStatus.message}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPincodeRetryTick((n) => n + 1)}
+                      className="font-bold underline text-amber-900 hover:text-amber-950 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
                 )}
 
               </div>
