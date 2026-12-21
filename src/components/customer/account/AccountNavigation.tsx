@@ -117,6 +117,7 @@ export default function AccountNavigation({ onSignOut }: AccountNavigationProps)
               key={item.id}
               href={item.href}
               aria-current={active ? "page" : undefined}
+              style={active ? { color: "#FFFFFF" } : undefined}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all shrink-0 ${
                 active
                   ? "bg-neutral-900 text-white shadow-sm"

@@ -54,6 +54,7 @@ export interface DemoOrder {
   shippingPostalCode: string;
   shippingCountry: string;
   createdAt: string;
+  itemCount?: number;
   items: DemoOrderItem[];
 }
 

@@ -50,3 +50,9 @@ next-env.d.ts
 # scratch / temporary development files
 /scratch/
 /temp-next/
+
+# local vendored agent skills library (enabled selectively via .agents/skills.json)
+/.agents/vendor/
+
+# local private customer review uploads (never commit user media)
+/private_uploads/

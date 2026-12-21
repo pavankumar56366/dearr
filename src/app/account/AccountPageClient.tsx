@@ -9,6 +9,32 @@ import {
   OrderHistory,
 } from "@/components/customer/account";
 import type { DemoOrder } from "@/lib/order-model";
+import { normalizeImageUrl } from "@/lib/product-image";
+
+interface ApiOrderPreviewItem {
+  id?: string | number | null;
+  productId?: string | number | null;
+  productName?: string | null;
+  imageUrl?: string | null;
+  quantity?: number | string | null;
+}
+
+interface ApiOrderSummary {
+  id: string;
+  orderNumber: string;
+  status: DemoOrder["status"];
+  paymentStatus: DemoOrder["paymentStatus"];
+  subtotal?: number | string | null;
+  shippingAmount?: number | string | null;
+  discountAmount?: number | string | null;
+  totalAmount?: number | string | null;
+  currency?: DemoOrder["currency"];
+  customerName?: string | null;
+  customerPhone?: string | null;
+  createdAt: string | Date;
+  itemCount?: number | string | null;
+  items?: ApiOrderPreviewItem[];
+}
 
 export default function AccountPageClient() {
   const router = useRouter();
@@ -29,7 +55,7 @@ export default function AccountPageClient() {
         if (res.ok) {
           const data = await res.json();
           if (data.ok && Array.isArray(data.orders)) {
-            const mapped: DemoOrder[] = data.orders.map((o: any) => ({
+            const mapped: DemoOrder[] = (data.orders as ApiOrderSummary[]).map((o) => ({
               id: o.id,
               orderNumber: o.orderNumber,
               status: o.status,
@@ -49,7 +75,20 @@ export default function AccountPageClient() {
               shippingPostalCode: "",
               shippingCountry: "India",
               createdAt: typeof o.createdAt === "string" ? o.createdAt : new Date(o.createdAt).toISOString(),
-              items: [],
+              itemCount: Number(o.itemCount ?? 0),
+              items: Array.isArray(o.items)
+                ? o.items.map((it) => ({
+                    id: String(it.id || ""),
+                    productId: String(it.productId || ""),
+                    productName: String(it.productName || "Product"),
+                    slug: "",
+                    image: normalizeImageUrl(it.imageUrl) || "/product-samples/1.jpeg",
+                    unitPrice: 0,
+                    quantity: Number(it.quantity || 1),
+                    discountAmount: 0,
+                    lineTotal: 0,
+                  }))
+                : [],
             }));
             setOrders(mapped);
             return;

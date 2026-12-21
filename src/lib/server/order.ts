@@ -1436,25 +1436,78 @@ export async function listCustomerOrders(
     [...params, limit, offset]
   );
 
-  const orders: OrderSummary[] = (orderRows || []).map((row) => ({
-    id: row.id,
-    orderNumber: row.order_number,
-    userId: row.user_id || null,
-    status: row.status as OrderStatus,
-    paymentStatus: row.payment_status as PaymentStatus,
-    subtotal: Number(row.subtotal),
-    discountAmount: Number(row.discount_amount),
-    shippingAmount: Number(row.shipping_amount),
-    totalAmount: Number(row.total_amount),
-    currency: row.currency,
-    itemCount: Number(row.item_count || 0),
-    customerName: row.shipping_full_name || undefined,
-    customerPhone: row.shipping_phone || undefined,
-    addressEditDeadline: row.address_edit_deadline ? new Date(row.address_edit_deadline) : null,
-    addressChangeCount: Number(row.address_change_count ?? 0),
-    createdAt: new Date(row.created_at),
-    updatedAt: new Date(row.updated_at),
-  }));
+  const orderIds = (orderRows || []).map((row) => String(row.id));
+  const previewItemsMap = new Map<
+    string,
+    Array<{ id: string; productId: string; productName: string; quantity: number; imageUrl: string | null }>
+  >();
+
+  if (orderIds.length > 0) {
+    const placeholders = orderIds.map(() => "?").join(", ");
+    const itemRows = await query<
+      Array<{
+        id: string | number;
+        order_id: string | number;
+        product_id: string | number | null;
+        product_name: string | null;
+        quantity: number | string | null;
+        image_url: string | null;
+      }>
+    >(
+      `SELECT
+         oi.id,
+         oi.order_id,
+         oi.product_id,
+         oi.product_name,
+         oi.quantity,
+         COALESCE(
+           NULLIF(oi.image_url, ''),
+           (SELECT pi.storage_path FROM product_images pi WHERE pi.product_id = oi.product_id ORDER BY pi.sort_order ASC LIMIT 1)
+         ) AS image_url
+       FROM order_items oi
+       WHERE oi.order_id IN (${placeholders})
+       ORDER BY oi.created_at ASC`,
+      orderIds
+    );
+
+    for (const item of itemRows || []) {
+      const orderId = String(item.order_id);
+      const bucket = previewItemsMap.get(orderId) || [];
+      bucket.push({
+        id: String(item.id),
+        productId: String(item.product_id || ""),
+        productName: String(item.product_name || "Product"),
+        quantity: Number(item.quantity || 1),
+        imageUrl: item.image_url ? String(item.image_url) : null,
+      });
+      previewItemsMap.set(orderId, bucket);
+    }
+  }
+
+  const orders: OrderSummary[] = (orderRows || []).map((row) => {
+    const rowId = String(row.id);
+    const items = previewItemsMap.get(rowId) || [];
+    return {
+      id: rowId,
+      orderNumber: row.order_number,
+      userId: row.user_id || null,
+      status: row.status as OrderStatus,
+      paymentStatus: row.payment_status as PaymentStatus,
+      subtotal: Number(row.subtotal),
+      discountAmount: Number(row.discount_amount),
+      shippingAmount: Number(row.shipping_amount),
+      totalAmount: Number(row.total_amount),
+      currency: row.currency,
+      itemCount: Number(row.item_count || 0),
+      customerName: row.shipping_full_name || undefined,
+      customerPhone: row.shipping_phone || undefined,
+      addressEditDeadline: row.address_edit_deadline ? new Date(row.address_edit_deadline) : null,
+      addressChangeCount: Number(row.address_change_count ?? 0),
+      createdAt: new Date(row.created_at),
+      updatedAt: new Date(row.updated_at),
+      items,
+    };
+  });
 
   return { orders, total, page, limit };
 }
