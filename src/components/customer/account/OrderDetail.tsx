@@ -19,6 +19,12 @@ import {
   getOrderTrackingStages,
   type TrackingStage,
 } from "@/lib/order-tracking";
+import {
+  evaluateOrderLineReviewEligibility,
+  normalizeReviewStatusLabel,
+  type CustomerOwnReview,
+} from "@/lib/reviews";
+import { ReviewFormModal, type ReviewFormProductContext } from "@/components/customer/reviews";
 
 interface OrderDetailProps {
   order: DemoOrder;
@@ -114,6 +120,50 @@ export default function OrderDetail({ order }: OrderDetailProps) {
   const [isCopiedAwb, setIsCopiedAwb] = React.useState(false);
   const [isRefreshingTracking, setIsRefreshingTracking] = React.useState(false);
   const [trackingNotice, setTrackingNotice] = React.useState<string | null>(null);
+
+  // Customer review status map keyed by productId
+  const [myReviewsByProduct, setMyReviewsByProduct] = React.useState<
+    Record<string, CustomerOwnReview>
+  >({});
+  const [activeReviewModal, setActiveReviewModal] = React.useState<{
+    product: ReviewFormProductContext;
+    existingReview: CustomerOwnReview | null;
+  } | null>(null);
+
+  const reviewEligibility = evaluateOrderLineReviewEligibility({
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    paymentMethod: order.paymentMethod,
+    rtoAt: order.rtoAt ?? null,
+  });
+
+  React.useEffect(() => {
+    if (!reviewEligibility.eligible) return;
+    let mounted = true;
+    async function loadMyReviews() {
+      try {
+        const res = await fetch("/api/account/reviews", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (mounted && data?.ok && Array.isArray(data.reviews)) {
+          const map: Record<string, CustomerOwnReview> = {};
+          for (const rev of data.reviews as CustomerOwnReview[]) {
+            map[rev.productId] = rev;
+          }
+          setMyReviewsByProduct(map);
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
+    loadMyReviews();
+    return () => {
+      mounted = false;
+    };
+  }, [reviewEligibility.eligible]);
 
   const handleRefreshTracking = async () => {
     try {
@@ -616,52 +666,129 @@ export default function OrderDetail({ order }: OrderDetailProps) {
           </h2>
         </div>
         <div className="divide-y divide-neutral-100">
-          {order.items.map((item) => (
-            <div
-              key={item.id}
-              className="flex items-center gap-4 px-5 py-4 sm:px-6"
-            >
-              <Link
-                href={`/product/${item.slug}`}
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-neutral-50 overflow-hidden shrink-0 relative border border-neutral-200 hover:border-primary transition-colors"
+          {order.items.map((item) => {
+            const existingReview = item.productId
+              ? myReviewsByProduct[item.productId] || null
+              : null;
+            const variantLabel = [item.colorName, item.variantName]
+              .filter(Boolean)
+              .join(" · ") || null;
+            const productHref = item.slug ? `/product/${item.slug}` : "/shop";
+
+            return (
+              <div
+                key={item.id}
+                className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 px-5 py-4 sm:px-6"
               >
-                <Image
-                  src={item.image}
-                  alt={item.productName}
-                  fill
-                  sizes="80px"
-                  className="object-cover"
-                />
-              </Link>
-              <div className="flex-1 min-w-0">
-                <Link
-                  href={`/product/${item.slug}`}
-                  className="text-sm font-semibold text-neutral-900 hover:text-primary transition-colors line-clamp-2"
-                >
-                  {item.productName}
-                </Link>
-                {item.colorName && (
-                  <div className="flex items-center gap-1.5 mt-1 text-xs text-neutral-600">
-                    <span
-                      className="w-3 h-3 rounded-full border border-black/15 shadow-xs shrink-0"
-                      style={{ backgroundColor: item.colorHex || "#6366F1" }}
+                <div className="flex items-center gap-4 flex-1 min-w-0">
+                  <Link
+                    href={productHref}
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-neutral-50 overflow-hidden shrink-0 relative border border-neutral-200 hover:border-primary transition-colors"
+                  >
+                    <Image
+                      src={item.image}
+                      alt={item.productName}
+                      fill
+                      sizes="80px"
+                      className="object-cover"
                     />
-                    <span>
-                      Color: <strong className="text-neutral-800">{item.colorName}</strong>
-                    </span>
+                  </Link>
+                  <div className="flex-1 min-w-0">
+                    <Link
+                      href={productHref}
+                      className="text-sm font-semibold text-neutral-900 hover:text-primary transition-colors line-clamp-2"
+                    >
+                      {item.productName}
+                    </Link>
+                    {item.colorName && (
+                      <div className="flex items-center gap-1.5 mt-1 text-xs text-neutral-600">
+                        <span
+                          className="w-3 h-3 rounded-full border border-black/15 shadow-xs shrink-0"
+                          style={{ backgroundColor: item.colorHex || "#6366F1" }}
+                        />
+                        <span>
+                          Color: <strong className="text-neutral-800">{item.colorName}</strong>
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-3 mt-1 text-xs text-neutral-500">
+                      <span>Qty: {item.quantity}</span>
+                      <span className="text-neutral-300">•</span>
+                      <span>₹{item.unitPrice.toLocaleString("en-IN")} each</span>
+                    </div>
+
+                    {/* Review CTA for eligible delivered items */}
+                    {reviewEligibility.eligible && item.productId && (
+                      <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                        {existingReview ? (
+                          <>
+                            <span
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                                existingReview.status === "published" ||
+                                existingReview.status === "approved"
+                                  ? "bg-primary/15 text-success border-primary/40"
+                                  : existingReview.status === "rejected"
+                                  ? "bg-red-50 text-error border-red-200"
+                                  : "bg-amber-50 text-amber-900 border-amber-200"
+                              }`}
+                            >
+                              {normalizeReviewStatusLabel(existingReview.status)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveReviewModal({
+                                  product: {
+                                    id: item.productId,
+                                    slug: item.slug || existingReview.productSlug || item.productId,
+                                    name: item.productName,
+                                    image: item.image,
+                                    variantLabel,
+                                  },
+                                  existingReview,
+                                })
+                              }
+                              className="text-xs font-bold text-neutral-900 underline underline-offset-2 hover:text-neutral-700 cursor-pointer"
+                            >
+                              Edit Review
+                            </button>
+                            <Link
+                              href="/account/reviews"
+                              className="text-xs font-medium text-neutral-600 hover:underline underline-offset-2"
+                            >
+                              View Review
+                            </Link>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActiveReviewModal({
+                                product: {
+                                  id: item.productId,
+                                  slug: item.slug || item.productId,
+                                  name: item.productName,
+                                  image: item.image,
+                                  variantLabel,
+                                },
+                                existingReview: null,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3 py-1.5 text-xs font-bold text-neutral-900 hover:bg-primary-hover transition-colors cursor-pointer"
+                          >
+                            Write a Review
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
-                <div className="flex items-center gap-3 mt-1 text-xs text-neutral-500">
-                  <span>Qty: {item.quantity}</span>
-                  <span className="text-neutral-300">•</span>
-                  <span>₹{item.unitPrice.toLocaleString("en-IN")} each</span>
                 </div>
+                <p className="text-sm font-bold text-neutral-900 shrink-0 self-end sm:self-center">
+                  ₹{item.lineTotal.toLocaleString("en-IN")}
+                </p>
               </div>
-              <p className="text-sm font-bold text-neutral-900 shrink-0">
-                ₹{item.lineTotal.toLocaleString("en-IN")}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Price Summary */}
@@ -1101,6 +1228,17 @@ export default function OrderDetail({ order }: OrderDetailProps) {
             )}
           </div>
         </div>
+      )}
+
+      {activeReviewModal && (
+        <ReviewFormModal
+          product={activeReviewModal.product}
+          existingReview={activeReviewModal.existingReview}
+          onClose={() => setActiveReviewModal(null)}
+          onSaved={(saved) => {
+            setMyReviewsByProduct((prev) => ({ ...prev, [saved.productId]: saved }));
+          }}
+        />
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "crypto";
-import { query } from "./db";
+import { query, withTransaction } from "./db";
+import { logSecurityEvent } from "./security-log";
 import {
   AdminSettings,
   DEFAULT_ADMIN_SETTINGS,
@@ -394,68 +395,97 @@ export async function checkRateLimit(
   rateKey: string,
   maxHits = 5,
   windowSeconds = 60,
-  increment = true
+  increment = true,
+  failClosed = false
 ): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number }> {
   try {
+    const safeMaxHits = Math.max(1, Math.trunc(maxHits));
+    const safeWindow = Math.max(1, Math.trunc(windowSeconds));
     const now = new Date();
-    const rows = await query<any[]>(
-      `SELECT hits, reset_at FROM rate_limits WHERE rate_key = ? LIMIT 1`,
-      [rateKey]
-    );
-
-    if (!rows || rows.length === 0) {
-      if (!increment) {
-        return { allowed: true, remaining: maxHits, retryAfterSeconds: 0 };
-      }
-      const resetAt = new Date(now.getTime() + windowSeconds * 1000);
-      await query(
-        `INSERT INTO rate_limits (rate_key, hits, reset_at) VALUES (?, 1, ?)`,
-        [rateKey, resetAt]
-      );
-      return { allowed: true, remaining: maxHits - 1, retryAfterSeconds: 0 };
-    }
-
-    const record = rows[0];
-    const resetAt = new Date(record.reset_at);
-
-    if (now >= resetAt) {
-      if (!increment) {
-        return { allowed: true, remaining: maxHits, retryAfterSeconds: 0 };
-      }
-      // Window expired, reset window
-      const newResetAt = new Date(now.getTime() + windowSeconds * 1000);
-      await query(
-        `UPDATE rate_limits SET hits = 1, reset_at = ? WHERE rate_key = ?`,
-        [newResetAt, rateKey]
-      );
-      return { allowed: true, remaining: maxHits - 1, retryAfterSeconds: 0 };
-    }
-
-    // Within window
-    if (record.hits >= maxHits) {
-      const retryAfter = Math.ceil((resetAt.getTime() - now.getTime()) / 1000);
-      return { allowed: false, remaining: 0, retryAfterSeconds: Math.max(1, retryAfter) };
-    }
 
     if (!increment) {
+      const rows = await query<any[]>(
+        `SELECT hits, reset_at FROM rate_limits WHERE rate_key = ? LIMIT 1`,
+        [rateKey]
+      );
+
+      if (!rows || rows.length === 0) {
+        return { allowed: true, remaining: safeMaxHits, retryAfterSeconds: 0 };
+      }
+
+      const record = rows[0];
+      const resetAt = new Date(record.reset_at);
+      if (now >= resetAt) {
+        return { allowed: true, remaining: safeMaxHits, retryAfterSeconds: 0 };
+      }
+
+      const currentHits = Number(record.hits || 0);
+      if (currentHits >= safeMaxHits) {
+        const retryAfter = Math.ceil((resetAt.getTime() - now.getTime()) / 1000);
+        return { allowed: false, remaining: 0, retryAfterSeconds: Math.max(1, retryAfter) };
+      }
+
       return {
         allowed: true,
-        remaining: Math.max(0, maxHits - record.hits),
+        remaining: Math.max(0, safeMaxHits - currentHits),
         retryAfterSeconds: 0,
       };
     }
 
+    // Atomic increment using row lock inside transaction to prevent concurrent burst bypasses
+    const initialResetAt = new Date(now.getTime() + safeWindow * 1000);
     await query(
-      `UPDATE rate_limits SET hits = hits + 1 WHERE rate_key = ?`,
-      [rateKey]
+      `INSERT INTO rate_limits (rate_key, hits, reset_at)
+       VALUES (?, 0, ?)
+       ON DUPLICATE KEY UPDATE rate_key = rate_key`,
+      [rateKey, initialResetAt]
     );
-    return {
-      allowed: true,
-      remaining: Math.max(0, maxHits - (record.hits + 1)),
-      retryAfterSeconds: 0,
-    };
+
+    return await withTransaction(async (conn) => {
+      const [rows]: any = await conn.execute(
+        `SELECT hits, reset_at FROM rate_limits WHERE rate_key = ? FOR UPDATE`,
+        [rateKey]
+      );
+
+      const txNow = new Date();
+      const current = rows?.[0];
+      const resetAt = current ? new Date(current.reset_at) : new Date(0);
+
+      if (!current || txNow >= resetAt) {
+        const nextResetAt = new Date(txNow.getTime() + safeWindow * 1000);
+        await conn.execute(
+          `UPDATE rate_limits SET hits = 1, reset_at = ? WHERE rate_key = ?`,
+          [nextResetAt, rateKey]
+        );
+        return { allowed: true, remaining: Math.max(0, safeMaxHits - 1), retryAfterSeconds: 0 };
+      }
+
+      const currentHits = Number(current.hits || 0);
+      if (currentHits >= safeMaxHits) {
+        const retryAfter = Math.ceil((resetAt.getTime() - txNow.getTime()) / 1000);
+        return { allowed: false, remaining: 0, retryAfterSeconds: Math.max(1, retryAfter) };
+      }
+
+      await conn.execute(
+        `UPDATE rate_limits SET hits = hits + 1 WHERE rate_key = ?`,
+        [rateKey]
+      );
+      return {
+        allowed: true,
+        remaining: Math.max(0, safeMaxHits - (currentHits + 1)),
+        retryAfterSeconds: 0,
+      };
+    });
   } catch (err) {
-    console.warn("[checkRateLimit] Fallback on error:", err);
+    logSecurityEvent({
+      event: "rate_limit_backend_error",
+      severity: failClosed ? "error" : "warn",
+      reason: err instanceof Error ? err.message : "Rate limit query failed",
+      metadata: { failClosed },
+    });
+    if (failClosed) {
+      return { allowed: false, remaining: 0, retryAfterSeconds: 60 };
+    }
     return { allowed: true, remaining: 1, retryAfterSeconds: 0 };
   }
 }

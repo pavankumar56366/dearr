@@ -4,6 +4,7 @@ import {
   isShiprocketEnabled,
   checkCourierServiceability,
 } from "@/lib/server/shiprocket";
+import { getClientIp } from "@/lib/server/security-log";
 
 // 30-minute in-memory cache for serviceability lookups per pincode + cod flag
 interface CacheEntry {
@@ -33,13 +34,25 @@ function setCachedServiceability(key: string, data: any): void {
   SERVICEABILITY_CACHE.set(key, { timestamp: Date.now(), data });
 }
 
-// In-memory per-IP rate limiting: 60 requests per minute
+// Bounded in-memory per-IP rate limiting: 60 requests per minute
 const ipRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const IP_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const IP_RATE_LIMIT_MAX = 60;
+const MAX_RATE_LIMIT_ENTRIES = 2000;
 
 function checkIpRateLimit(ip: string): boolean {
   const now = Date.now();
+  if (ipRateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+    for (const [key, entry] of ipRateLimitMap.entries()) {
+      if (now > entry.resetAt) {
+        ipRateLimitMap.delete(key);
+      }
+    }
+    if (ipRateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldestKey = ipRateLimitMap.keys().next().value;
+      if (oldestKey) ipRateLimitMap.delete(oldestKey);
+    }
+  }
   const record = ipRateLimitMap.get(ip);
   if (!record || now > record.resetAt) {
     ipRateLimitMap.set(ip, { count: 1, resetAt: now + IP_RATE_LIMIT_WINDOW_MS });
@@ -66,8 +79,7 @@ function checkIpRateLimit(ip: string): boolean {
 export async function GET(request: NextRequest) {
   try {
     // 1. Per-IP Rate Limiting
-    const forwarded = request.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
+    const ip = getClientIp(request);
 
     if (!checkIpRateLimit(ip)) {
       return NextResponse.json(
@@ -75,15 +87,20 @@ export async function GET(request: NextRequest) {
           ok: false,
           error: "Too many serviceability requests. Please try again in a minute.",
         },
-        { status: 429 }
+        { status: 429, headers: { "Retry-After": "60" } }
       );
     }
 
     const { searchParams } = new URL(request.url);
     const deliveryPincode = (searchParams.get("pincode") || "").trim();
-    const weightKg = parseFloat(searchParams.get("weight") || "0.5") || 0.5;
+    const rawWeight = Number.parseFloat(searchParams.get("weight") || "0.5");
+    const weightKg = Number.isFinite(rawWeight) ? Math.min(50, Math.max(0.05, rawWeight)) : 0.5;
     const isCod = searchParams.get("cod") === "true";
-    const declaredValue = parseFloat(searchParams.get("declared_value") || "0") || undefined;
+    const rawDeclared = Number.parseFloat(searchParams.get("declared_value") || "0");
+    const declaredValue =
+      Number.isFinite(rawDeclared) && rawDeclared > 0 && rawDeclared <= 10_000_000
+        ? rawDeclared
+        : undefined;
 
     // 2. Strict 6-digit Indian PIN code format validation
     if (!/^[1-9][0-9]{5}$/.test(deliveryPincode)) {

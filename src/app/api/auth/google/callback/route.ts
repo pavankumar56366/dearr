@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import {
   exchangeGoogleCode,
@@ -10,6 +11,12 @@ import {
 } from "@/lib/server/google-oauth";
 import { createSessionToken, attachSessionCookie } from "@/lib/server/auth";
 import { findProfileById } from "@/lib/server/profile";
+import {
+  getClientIp,
+  logSecurityEvent,
+  safeDecodePathParam,
+  sanitizeSafeRelativeRedirect,
+} from "@/lib/server/security-log";
 
 /**
  * GET /api/auth/google/callback
@@ -75,19 +82,27 @@ export async function GET(request: Request): Promise<NextResponse> {
     })
   );
   const storedState = cookies[GOOGLE_STATE_COOKIE];
+  const stateMatches = (() => {
+    if (!storedState) return false;
+    const a = Buffer.from(storedState, "utf8");
+    const b = Buffer.from(stateParam, "utf8");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  })();
 
-  if (!storedState || storedState !== stateParam) {
-    console.error("[Google Callback] State mismatch — possible CSRF attempt");
+  if (!stateMatches) {
+    logSecurityEvent({
+      event: "google_oauth_state_mismatch",
+      route: "/api/auth/google/callback",
+      ip: getClientIp(request),
+      statusCode: 302,
+    });
     return loginError("invalid_state");
   }
 
   const rawRedirect = cookies["dearr_oauth_redirect"]
-    ? decodeURIComponent(cookies["dearr_oauth_redirect"])
+    ? safeDecodePathParam(cookies["dearr_oauth_redirect"]) || ""
     : "";
-  const safeRedirectPath =
-    rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
-      ? rawRedirect
-      : "/account";
+  const safeRedirectPath = sanitizeSafeRelativeRedirect(rawRedirect, "/account");
 
   // ── 4. Clear the state cookie immediately ──────────────────────────────────
   const baseResponse = NextResponse.redirect(new URL("/account", baseUrl));
@@ -159,12 +174,23 @@ export async function GET(request: Request): Promise<NextResponse> {
     }
 
     // ── 10. Create the standard Dearr session ────────────────────────────────
-    // Reuses exact same session mechanism as email/password login.
+    // Reuses exact same session mechanism as email/password login, preserving tokenVersion.
     const token = await createSessionToken({
       id: profile.id,
       email: profile.email,
       fullName: profile.fullName,
       role: profile.role, // Role comes from DB — never from Google's token
+      tokenVersion: profile.tokenVersion,
+    });
+
+    logSecurityEvent({
+      event: "google_oauth_login_succeeded",
+      severity: "info",
+      route: "/api/auth/google/callback",
+      ip: getClientIp(request),
+      userId: profile.id,
+      statusCode: 302,
+      metadata: { isAdmin: profile.role === "admin" },
     });
 
     // ── 11. Redirect to saved destination (or /account) with the session cookie ───

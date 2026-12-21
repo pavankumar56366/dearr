@@ -11,14 +11,21 @@ import {
   jsonPrivate,
   AuthError,
 } from "@/lib/server";
+import {
+  getClientIp,
+  isDevLoopbackIp,
+  logSecurityEvent,
+} from "@/lib/server/security-log";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: Request) {
+  const clientIp = getClientIp(request);
+
   try {
     assertSafeOrigin(request);
 
-    let body: any;
+    let body: unknown;
     try {
       body = await request.json();
     } catch {
@@ -28,35 +35,45 @@ export async function POST(request: Request) {
       );
     }
 
-    const clientIp =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      request.headers.get("x-real-ip") ||
-      "127.0.0.1";
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { ok: false, error: "Request body must be a JSON object" },
+        { status: 400 }
+      );
+    }
 
-    const isLocalLoopback = clientIp === "127.0.0.1" || clientIp === "::1" || clientIp === "localhost";
+    const payload = body as Record<string, unknown>;
+    const isLocalLoopback = isDevLoopbackIp(clientIp);
     const maxSignupsPerIp = isLocalLoopback ? 100 : 5;
-
     const signupRateKey = `signup:ip:${clientIp}`;
-    const ipCheck = await checkRateLimit(signupRateKey, maxSignupsPerIp, 3600, false);
-    if (!ipCheck.allowed) {
+
+    // Pre-check before field validation (fail-closed)
+    const preCheck = await checkRateLimit(signupRateKey, maxSignupsPerIp, 3600, false, true);
+    if (!preCheck.allowed) {
+      logSecurityEvent({
+        event: "signup_rate_limited",
+        route: "/api/auth/signup",
+        ip: clientIp,
+        statusCode: 429,
+      });
       return NextResponse.json(
         {
           ok: false,
-          error: `Too many accounts registered from this network. Please try again in ${ipCheck.retryAfterSeconds} seconds.`,
+          error: `Too many accounts registered from this network. Please try again in ${preCheck.retryAfterSeconds} seconds.`,
         },
         {
           status: 429,
           headers: {
-            "Retry-After": String(ipCheck.retryAfterSeconds),
+            "Retry-After": String(preCheck.retryAfterSeconds),
           },
         }
       );
     }
 
-    const rawName = body.name ?? body.fullName;
-    const rawEmail = body.email;
-    const rawPassword = body.password;
-    const rawPhone = body.phone;
+    const rawName = payload.name ?? payload.fullName;
+    const rawEmail = payload.email;
+    const rawPassword = payload.password;
+    const rawPhone = payload.phone;
 
     // Validate Name
     if (!rawName || typeof rawName !== "string") {
@@ -138,10 +155,33 @@ export async function POST(request: Request) {
       );
     }
 
+    // Atomically reserve a signup slot before creating the profile to prevent concurrent bursts
+    const ipCheck = await checkRateLimit(signupRateKey, maxSignupsPerIp, 3600, true, true);
+    if (!ipCheck.allowed) {
+      logSecurityEvent({
+        event: "signup_rate_limited",
+        route: "/api/auth/signup",
+        ip: clientIp,
+        statusCode: 429,
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Too many accounts registered from this network. Please try again in ${ipCheck.retryAfterSeconds} seconds.`,
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(ipCheck.retryAfterSeconds),
+          },
+        }
+      );
+    }
+
     // Hash password securely with bcrypt
     const passwordHash = await hashPassword(rawPassword);
 
-    // Create profile in Hostinger MySQL
+    // Create profile in Hostinger MySQL (always customer role; client cannot self-assign admin)
     const newUser = await createProfile({
       email,
       fullName: name,
@@ -150,8 +190,14 @@ export async function POST(request: Request) {
       role: "customer",
     });
 
-    // Record registration against IP to enforce registration throttle
-    await checkRateLimit(signupRateKey, maxSignupsPerIp, 3600, true);
+    logSecurityEvent({
+      event: "signup_succeeded",
+      severity: "info",
+      route: "/api/auth/signup",
+      ip: clientIp,
+      userId: newUser.id,
+      statusCode: 201,
+    });
 
     // Create signed session token
     const token = await createSessionToken(newUser);
@@ -177,13 +223,27 @@ export async function POST(request: Request) {
     return response;
   } catch (err: unknown) {
     if (err instanceof AuthError) {
+      logSecurityEvent({
+        event: "signup_csrf_or_auth_rejected",
+        route: "/api/auth/signup",
+        ip: clientIp,
+        reason: err.message,
+        statusCode: err.statusCode,
+      });
       return NextResponse.json(
         { ok: false, error: err.message },
         { status: err.statusCode }
       );
     }
     const message = err instanceof Error ? err.message : "Internal server error";
-    console.error("[POST /api/auth/signup]", message);
+    logSecurityEvent({
+      event: "signup_error",
+      severity: "error",
+      route: "/api/auth/signup",
+      ip: clientIp,
+      reason: message,
+      statusCode: 500,
+    });
     return NextResponse.json(
       { ok: false, error: "Registration failed. Please try again later." },
       { status: 500 }

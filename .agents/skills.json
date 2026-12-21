@@ -1,0 +1,34 @@
+{
+  "entries": [
+    {
+      "path": ".agents/vendor/agentic-awesome-skills/skills",
+      "include_only": [
+        "systematic-debugging",
+        "find-bugs",
+        "error-handling-patterns",
+        "lint-and-validate",
+        "nextjs-best-practices",
+        "react-best-practices",
+        "typescript-expert",
+        "tailwind-patterns",
+        "zod-validation-expert",
+        "api-security-best-practices",
+        "auth-implementation-patterns",
+        "backend-security-coder",
+        "frontend-security-coder",
+        "frontend-mobile-security-xss-scan",
+        "database-design",
+        "database-migrations-sql-migrations",
+        "sql-optimization-patterns",
+        "playwright-skill",
+        "e2e-testing-patterns",
+        "test-driven-development",
+        "verification-before-completion",
+        "frontend-design",
+        "better-accessibility",
+        "ui-states",
+        "responsive-table-scroll-boundaries"
+      ]
+    }
+  ]
+}

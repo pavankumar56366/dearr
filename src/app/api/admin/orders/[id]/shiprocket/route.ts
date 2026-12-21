@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin, handleAuthError } from "@/lib/server/auth";
+import { z } from "zod";
+import { requireAdmin, handleAuthError, assertSafeOrigin } from "@/lib/server/auth";
+import { logSecurityEvent } from "@/lib/server/security-log";
 import { getOrderById, OrderValidationError } from "@/lib/server/order";
 import { query, withTransaction } from "@/lib/server/db";
 import {
@@ -69,8 +71,14 @@ export async function GET(
         } else {
           liveTracking = await trackShiprocketByOrderId(order.orderNumber);
         }
-      } catch (trackErr: any) {
-        liveTracking = { error: trackErr.message };
+      } catch (trackErr: unknown) {
+        logSecurityEvent({
+          event: "shiprocket_tracking_fetch_error",
+          severity: "warn",
+          route: "/api/admin/orders/[id]/shiprocket",
+          reason: trackErr instanceof Error ? trackErr.message : "Tracking fetch failed",
+        });
+        liveTracking = { error: "Live courier tracking is temporarily unavailable." };
       }
     }
 
@@ -183,23 +191,46 @@ export async function GET(
  *  - "generate_label": Generate shipping label PDF URL
  *  - "generate_manifest": Generate manifest PDF URL
  */
+const shiprocketActionSchema = z.object({
+  action: z.enum([
+    "create_order",
+    "generate_awb",
+    "request_pickup",
+    "generate_label",
+    "generate_manifest",
+  ]),
+  shipmentId: z.coerce.number().int().positive().max(999_999_999_999).optional(),
+  courierId: z.coerce.number().int().positive().max(999_999_999).optional(),
+  weightKg: z.coerce.number().finite().min(0.05).max(100).optional(),
+  actualCost: z.coerce.number().finite().min(0).max(100_000).nullable().optional(),
+  dimensions: z
+    .object({
+      length: z.coerce.number().finite().min(1).max(200),
+      breadth: z.coerce.number().finite().min(1).max(200),
+      height: z.coerce.number().finite().min(1).max(200),
+    })
+    .optional(),
+});
+
 export async function POST(
   request: NextRequest,
   context: RouteContext
 ) {
   try {
+    assertSafeOrigin(request);
     await requireAdmin();
     const { id } = await context.params;
 
-    const body = await request.json();
-    const action = body?.action;
-
-    if (!action) {
+    const rawBody = await request.json().catch(() => null);
+    const parsed = shiprocketActionSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        { ok: false, error: "Missing required 'action' in request body" },
+        { ok: false, error: "Invalid logistics action payload" },
         { status: 400 }
       );
     }
+    const body = parsed.data;
+    const action = body.action;
 
     if (!isShiprocketConfigured() || !isShiprocketEnabled()) {
       return NextResponse.json(
@@ -593,11 +624,18 @@ export async function POST(
   } catch (err: any) {
     if (err instanceof ShiprocketError || err instanceof ShiprocketConfigError) {
       const msg = err.message || "Shiprocket service error";
+      logSecurityEvent({
+        event: "shiprocket_action_error",
+        severity: "warn",
+        route: "/api/admin/orders/[id]/shiprocket",
+        reason: msg,
+        statusCode: err.statusCode || 500,
+      });
       const safeMsg = /wallet|balance|credit/i.test(msg)
         ? "Insufficient Shiprocket wallet balance. Please recharge your wallet."
         : /connect|econnrefused|timeout|500|502|503/i.test(msg)
         ? "Courier service is temporarily unavailable. Please try again shortly."
-        : msg;
+        : "Logistics action failed. Please check shipment status and try again.";
       return NextResponse.json(
         { ok: false, error: safeMsg },
         { status: err.statusCode || 500 }

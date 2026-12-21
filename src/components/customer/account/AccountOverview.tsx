@@ -8,14 +8,16 @@ import {
   CheckIcon,
   MapPinIcon,
   UserIcon,
+  StarOutlineIcon,
 } from "@/components/customer/Icons";
 import type { DemoOrder } from "@/lib/order-model";
 
 interface AccountOverviewProps {
   orders: DemoOrder[];
+  reviewCount?: number;
 }
 
-export default function AccountOverview({ orders }: AccountOverviewProps) {
+export default function AccountOverview({ orders, reviewCount = 0 }: AccountOverviewProps) {
   const stats = {
     total: orders.length,
     shipped: orders.filter((o) => o.status === "shipped").length,
@@ -24,7 +26,7 @@ export default function AccountOverview({ orders }: AccountOverviewProps) {
 
   return (
     <section aria-label="Account overview">
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <StatCard
           icon={<PackageIcon size={18} />}
           label="Total Orders"
@@ -45,6 +47,13 @@ export default function AccountOverview({ orders }: AccountOverviewProps) {
           value={stats.delivered}
           href="/account/orders?status=delivered"
           color="bg-emerald-50 text-emerald-700"
+        />
+        <StatCard
+          icon={<StarOutlineIcon size={18} />}
+          label="My Reviews"
+          value={reviewCount}
+          href="/account/reviews"
+          color="bg-amber-50 text-amber-700"
         />
         <StatCard
           icon={<MapPinIcon size={18} />}

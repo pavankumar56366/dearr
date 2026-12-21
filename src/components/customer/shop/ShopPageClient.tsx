@@ -23,6 +23,7 @@ import Link from "next/link";
 import Image from "next/image";
 
 import ProductCard from "@/components/customer/home/ProductCard";
+import { ProductRatingBadge } from "@/components/customer/reviews";
 import ShareProductButton from "@/components/customer/ShareProductButton";
 import { HeartIcon } from "@/components/customer/Icons";
 import { useCart } from "@/context/CartContext";
@@ -845,6 +846,14 @@ function ListProductCard({ product }: { product: any }) {
         >
           {product.name}
         </Link>
+        {product.ratingSummary && product.ratingSummary.reviewCount > 0 && (
+          <ProductRatingBadge
+            averageRating={product.ratingSummary.averageRating}
+            reviewCount={product.ratingSummary.reviewCount}
+            compact
+            className="mb-1"
+          />
+        )}
         <p
           className="text-xs leading-relaxed line-clamp-2 mb-auto hidden sm:block"
           style={{ color: "var(--color-neutral-500)" }}

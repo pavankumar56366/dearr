@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { assertSafeOrigin, jsonPrivate } from "@/lib/server";
 import { requestPasswordResetOtp, OtpError } from "@/lib/server/otp";
+import { getClientIp, logSecurityEvent } from "@/lib/server/security-log";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +16,12 @@ export const dynamic = "force-dynamic";
  * - Returns a generic public response preventing account enumeration.
  */
 export async function POST(request: NextRequest) {
+  const clientIp = getClientIp(request);
+
   try {
     assertSafeOrigin(request);
 
-    let body: any;
+    let body: unknown;
     try {
       body = await request.json();
     } catch {
@@ -28,18 +31,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const clientIp =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      request.headers.get("x-real-ip") ||
-      "127.0.0.1";
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return jsonPrivate(
+        { ok: false, error: "Request body must be a JSON object" },
+        { status: 400 }
+      );
+    }
+
+    const email = (body as Record<string, unknown>).email;
+    if (typeof email !== "string" || !email.trim()) {
+      return jsonPrivate(
+        { ok: false, error: "Please enter a valid email address" },
+        { status: 400 }
+      );
+    }
 
     const result = await requestPasswordResetOtp({
-      email: body?.email,
+      email,
       clientIp,
     });
 
     return jsonPrivate(result, { status: 200 });
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (err instanceof OtpError) {
       const headers: Record<string, string> = {};
       if (err.retryAfterSeconds) {
@@ -51,7 +64,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[FORGOT_PASSWORD_ERROR]", err?.message || err);
+    logSecurityEvent({
+      event: "forgot_password_error",
+      severity: "error",
+      route: "/api/auth/forgot-password",
+      ip: clientIp,
+      reason: err instanceof Error ? err.message : "Unknown error",
+      statusCode: 500,
+    });
     return jsonPrivate(
       { ok: false, error: "An unexpected error occurred while processing your request." },
       { status: 500 }

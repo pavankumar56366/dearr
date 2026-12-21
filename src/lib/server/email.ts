@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "crypto";
 import { Resend } from "resend";
 import { query } from "./db";
+import { hashForSecurityLog, sanitizeEmailHeaderValue } from "./security-log";
 
 // =============================================================================
 // Constants & Configuration
@@ -376,9 +377,9 @@ export async function sendPasswordResetOtp(
     otp: params.otp,
   });
 
-  const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || DEFAULT_SENDER;
+  const fromEmail = sanitizeEmailHeaderValue(process.env.RESEND_FROM_EMAIL?.trim() || DEFAULT_SENDER);
   if (!isEmailSendingEnabled()) {
-    console.log(`[EmailService:Simulated] (RESEND_EMAILS_ENABLED=false) Password reset OTP for ${cleanEmail} generated and suppressed safely.`);
+    console.log(`[EmailService:Simulated] (RESEND_EMAILS_ENABLED=false) Password reset OTP suppressed (recipientHash=${hashForSecurityLog(cleanEmail)}).`);
     return {
       ok: false,
       skipped: true,
@@ -402,9 +403,9 @@ export async function sendPasswordResetOtp(
   try {
     const response = await resend.emails.send({
       from: fromEmail,
-      to: [cleanEmail],
-      replyTo: process.env.SUPPORT_EMAIL || DEFAULT_SUPPORT_EMAIL,
-      subject,
+      to: [sanitizeEmailHeaderValue(cleanEmail)],
+      replyTo: sanitizeEmailHeaderValue(process.env.SUPPORT_EMAIL || DEFAULT_SUPPORT_EMAIL),
+      subject: sanitizeEmailHeaderValue(subject),
       text,
       html,
     });
@@ -748,9 +749,17 @@ export async function sendContactMessage(to: string, replyTo: string, text: stri
   if (!isEmailSendingEnabled() || !client) return false;
   const budget = await checkAndRecordBudget();
   if (!budget.allowed) return false;
+  const safeTo = sanitizeEmailHeaderValue(to);
+  const safeReplyTo = sanitizeEmailHeaderValue(replyTo);
+  if (!safeTo || !safeReplyTo || !safeTo.includes("@") || !safeReplyTo.includes("@")) {
+    return false;
+  }
   const response = await client.emails.send({
-    from: process.env.RESEND_FROM_EMAIL?.trim() || DEFAULT_SENDER,
-    to, replyTo, subject: "Dearr contact enquiry", text,
+    from: sanitizeEmailHeaderValue(process.env.RESEND_FROM_EMAIL?.trim() || DEFAULT_SENDER),
+    to: safeTo,
+    replyTo: safeReplyTo,
+    subject: "Dearr contact enquiry",
+    text,
   });
   return Boolean(response.data?.id && !response.error);
 }

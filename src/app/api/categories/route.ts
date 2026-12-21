@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
-import { listCategories, getPopularCategories, recordCategoryView } from "@/lib/server";
+import {
+  listCategories,
+  getPopularCategories,
+  recordCategoryView,
+  assertSafeOrigin,
+  checkRateLimit,
+  handleAuthError,
+} from "@/lib/server";
+import { getClientIp } from "@/lib/server/security-log";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -18,7 +26,8 @@ export async function GET(req: Request) {
     const popularParam = searchParams.get("popular");
 
     if (popularParam === "true" || popularParam === "1") {
-      const limit = Math.max(1, Math.min(Number(searchParams.get("limit") || 3), 10));
+      const parsedLimit = Number.parseInt(searchParams.get("limit") || "3", 10);
+      const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(parsedLimit, 10)) : 3;
       const popular = await getPopularCategories(limit);
       return NextResponse.json({
         ok: true,
@@ -63,25 +72,42 @@ export async function GET(req: Request) {
  */
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const categoryId = body?.categoryId || body?.category_id || body?.id || body?.slug;
-    const sessionHash = body?.sessionHash || body?.session_hash;
+    assertSafeOrigin(req);
+    const clientIp = getClientIp(req);
+    const rl = await checkRateLimit(`category_view:${clientIp}`, 60, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: "Too many requests" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
 
-    if (!categoryId || typeof categoryId !== "string") {
+    const body = await req.json().catch(() => ({}));
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid JSON body" },
+        { status: 400 }
+      );
+    }
+    const payload = body as Record<string, unknown>;
+    const rawCat = payload.categoryId ?? payload.category_id ?? payload.id ?? payload.slug;
+    const rawSession = payload.sessionHash ?? payload.session_hash;
+
+    if (!rawCat || typeof rawCat !== "string" || !rawCat.trim() || rawCat.trim().length > 120) {
       return NextResponse.json(
         { ok: false, error: "Valid categoryId is required" },
         { status: 400 }
       );
     }
 
-    const recorded = await recordCategoryView(categoryId, sessionHash);
+    const sessionHash =
+      typeof rawSession === "string" && rawSession.trim().length > 0 && rawSession.trim().length <= 128
+        ? rawSession.trim()
+        : undefined;
+
+    const recorded = await recordCategoryView(rawCat.trim(), sessionHash);
     return NextResponse.json({ ok: true, recorded });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    console.error("[POST /api/categories]", message);
-    return NextResponse.json(
-      { ok: false, error: "Failed to record category view" },
-      { status: 500 }
-    );
+    return handleAuthError(err, "Failed to record category view");
   }
 }

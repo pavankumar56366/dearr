@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin, handleAuthError } from "@/lib/server/auth";
+import { requireAdmin, handleAuthError, assertSafeOrigin } from "@/lib/server/auth";
 import {
   getOrderById,
   updateOrderStatus,
@@ -57,9 +57,17 @@ export async function PATCH(
   context: RouteContext
 ) {
   try {
+    assertSafeOrigin(request);
     await requireAdmin();
     const { id } = await context.params;
     const body = await request.json();
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { ok: false, error: "Request body must be a JSON object" },
+        { status: 400 }
+      );
+    }
 
     let order;
 

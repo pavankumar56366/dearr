@@ -9,7 +9,13 @@
  * moderation dashboard and is NOT fabricated into storefront product rating badges.
  */
 
-export type ReviewStatus = "pending" | "approved" | "rejected" | "flagged";
+export type ReviewStatus =
+  | "pending"
+  | "approved"
+  | "published"
+  | "rejected"
+  | "flagged"
+  | "hidden";
 
 export interface AdminReview {
   id: string;
@@ -464,10 +470,12 @@ export function getReviewMetrics(reviewsList?: AdminReview[]): ReviewMetrics {
 
   const totalReviews = reviews.length;
   const pendingReviews = reviews.filter((r) => r.status === "pending").length;
-  const approvedReviews = reviews.filter((r) => r.status === "approved").length;
+  const approvedReviews = reviews.filter(
+    (r) => r.status === "approved" || r.status === "published"
+  ).length;
   const flaggedReviews = reviews.filter((r) => r.status === "flagged").length;
   const homepageFeaturedReviews = reviews.filter(
-    (r) => r.status === "approved" && r.showOnHomepage
+    (r) => (r.status === "approved" || r.status === "published") && r.showOnHomepage
   ).length;
   const verifiedPurchases = reviews.filter((r) => r.verifiedPurchase).length;
 

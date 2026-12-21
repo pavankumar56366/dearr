@@ -23,14 +23,15 @@ export async function GET(request: Request) {
 
     const trendingParam = searchParams.get("trending");
     if (trendingParam === "true" || trendingParam === "1") {
-      const limit = Math.min(Math.max(parseInt(searchParams.get("limit") || "4", 10), 1), 12);
+      const parsedLimit = Number.parseInt(searchParams.get("limit") || "4", 10);
+      const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 12) : 4;
       const trending = await findTrendingProducts(limit);
       return NextResponse.json({ ok: true, products: trending });
     }
 
-    const categoryParam = (searchParams.get("cat") || searchParams.get("category"))?.trim();
+    const categoryParam = (searchParams.get("cat") || searchParams.get("category"))?.trim().slice(0, 120);
     const featuredParam = searchParams.get("featured");
-    const searchParam = (searchParams.get("q") || searchParams.get("search"))?.trim();
+    const searchParam = (searchParams.get("q") || searchParams.get("search"))?.trim().slice(0, 120);
     const sortParam = searchParams.get("sort")?.trim();
     const pageParam = parseInt(searchParams.get("page") || "1", 10);
     const pageSizeParam = parseInt(searchParams.get("pageSize") || "24", 10);

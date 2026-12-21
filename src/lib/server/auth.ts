@@ -199,6 +199,7 @@ export async function createSession(user: {
   email: string;
   fullName: string;
   role: "customer" | "admin";
+  tokenVersion?: number;
 }): Promise<string> {
   const token = await createSessionToken(user);
   await setSessionCookie(token);

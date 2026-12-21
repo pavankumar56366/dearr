@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   requireUser,
   handleAuthError,
+  assertSafeOrigin,
   jsonPrivate,
 } from "@/lib/server";
+import { sanitizeHttpUrl } from "@/lib/server/security-log";
 import { query } from "@/lib/server/db";
 import {
   getOrderById,
@@ -16,16 +18,26 @@ interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-// In-memory rate limiting map for tracking endpoints (60 req / 10 min window)
+// Bounded in-memory rate limiting map for tracking endpoints (60 req / 10 min window)
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 60;
+const MAX_RATE_LIMIT_ENTRIES = 2000;
 
 // Refresh throttle interval: 10 minutes per order
 const REFRESH_THROTTLE_MS = 10 * 60 * 1000;
 
 function checkRateLimit(key: string): boolean {
   const now = Date.now();
+  if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+    for (const [k, entry] of rateLimitMap.entries()) {
+      if (now > entry.resetAt) rateLimitMap.delete(k);
+    }
+    if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldest = rateLimitMap.keys().next().value;
+      if (oldest) rateLimitMap.delete(oldest);
+    }
+  }
   const record = rateLimitMap.get(key);
 
   if (!record || now > record.resetAt) {
@@ -93,7 +105,7 @@ function buildTrackingPayload(order: any, shipment: any, scanEvents: any[]) {
   const activeCourier = order.courierName || shipment?.courier_name || null;
   const activeCourierStatus = order.courierStatus || shipment?.status || null;
   const publicTrackingUrl =
-    shipment?.tracking_url ||
+    sanitizeHttpUrl(shipment?.tracking_url) ||
     (activeAwb ? `https://shiprocket.co/tracking/${encodeURIComponent(activeAwb)}` : null);
 
   return {
@@ -180,6 +192,7 @@ export async function POST(
   context: RouteContext
 ) {
   try {
+    assertSafeOrigin(request);
     const user = await requireUser();
     const { id } = await context.params;
 

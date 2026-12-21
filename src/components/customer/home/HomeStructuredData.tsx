@@ -39,6 +39,10 @@ export default async function HomeStructuredData({
             categoryName: p.category?.name || "3D Printed Products",
             inStock: totalStock > 0,
             imageUrl: img || null,
+            ratingSummary:
+              p.ratingSummary && p.ratingSummary.reviewCount > 0
+                ? p.ratingSummary
+                : null,
           };
         })
       : SAMPLE_PRODUCTS.filter((p) => p.isActive)
@@ -51,6 +55,7 @@ export default async function HomeStructuredData({
             categoryName: p.category,
             inStock: p.stockQuantity > 0,
             imageUrl: p.image || null,
+            ratingSummary: null as { averageRating: number; reviewCount: number } | null,
           }));
   const organizationId = `${origin}/#organization`;
   const localBusinessId = `${origin}/#localbusiness`;
@@ -159,6 +164,17 @@ export default async function HomeStructuredData({
               : {}),
             brand: { "@id": organizationId },
             category: product.categoryName,
+            ...(product.ratingSummary && product.ratingSummary.reviewCount > 0
+              ? {
+                  aggregateRating: {
+                    "@type": "AggregateRating",
+                    ratingValue: Number(product.ratingSummary.averageRating.toFixed(1)),
+                    reviewCount: product.ratingSummary.reviewCount,
+                    bestRating: 5,
+                    worstRating: 1,
+                  },
+                }
+              : {}),
             offers: {
               "@type": "Offer",
               url: `${origin}/product/${encodeURIComponent(product.slug)}`,

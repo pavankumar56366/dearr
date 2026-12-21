@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "crypto";
 import { query } from "./db";
+import { getProductRatingSummariesBatch } from "./customer-reviews";
 
 // ---------------------------------------------------------------------------
 // Interfaces
@@ -21,6 +22,7 @@ export interface WishlistProductSummary {
   stockQuantity: number;
   isAvailable: boolean;
   requiresOptions?: boolean;
+  ratingSummary?: { averageRating: number; reviewCount: number } | null;
 }
 
 export interface WishlistItem {
@@ -209,6 +211,10 @@ export async function getWishlistForUser(userId: string): Promise<WishlistRecord
     [wishlist.userId]
   );
 
+  const ratingMap = await getProductRatingSummariesBatch(
+    (itemRows || []).map((row) => row.p_id || row.product_id)
+  );
+
   const items: WishlistItem[] = (itemRows || []).map((row) => {
     const isActive = Boolean(row.p_is_active === 1 || row.p_is_active === true);
     const isAvailable = Boolean(row.p_id && isActive);
@@ -236,6 +242,7 @@ export async function getWishlistForUser(userId: string): Promise<WishlistRecord
       isActive: isAvailable,
       stockQuantity: isAvailable ? Number(row.p_stock_quantity || 0) : 0,
       isAvailable,
+      ratingSummary: isAvailable ? (ratingMap.get(row.p_id || row.product_id) ?? null) : null,
     };
 
     return {

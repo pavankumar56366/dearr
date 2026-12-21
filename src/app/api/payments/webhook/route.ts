@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/checkout-attempt";
 import { query } from "@/lib/server/db";
 import { dispatchEmailOutboxJob, queueEmailOutboxJob } from "@/lib/server/email";
+import { getClientIp, logSecurityEvent } from "@/lib/server/security-log";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,13 @@ export async function POST(request: NextRequest) {
 
     // 1. Refuse processing if webhook secret is not configured on the server
     if (!webhookSecret) {
-      console.error("[PAYMENTS_WEBHOOK] Server configuration error: RAZORPAY_WEBHOOK_SECRET is not configured");
+      logSecurityEvent({
+        event: "razorpay_webhook_secret_missing",
+        severity: "error",
+        route: "/api/payments/webhook",
+        ip: getClientIp(request),
+        statusCode: 500,
+      });
       return NextResponse.json(
         { ok: false, error: "Webhook secret is not configured on the server" },
         { status: 500 }
@@ -66,7 +73,12 @@ export async function POST(request: NextRequest) {
       );
 
     if (!isMatch) {
-      console.warn("[PAYMENTS_WEBHOOK] Invalid Razorpay webhook signature");
+      logSecurityEvent({
+        event: "razorpay_webhook_invalid_signature",
+        route: "/api/payments/webhook",
+        ip: getClientIp(request),
+        statusCode: 400,
+      });
       return NextResponse.json(
         { ok: false, error: "Invalid webhook signature" },
         { status: 400 }

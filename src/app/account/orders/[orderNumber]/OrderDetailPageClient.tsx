@@ -52,13 +52,21 @@ export default function OrderDetailPageClient({
               shippingState: o.shippingState,
               shippingPostalCode: o.shippingPostalCode,
               shippingCountry: o.shippingCountry || "India",
+              rtoAt: o.rtoAt
+                ? typeof o.rtoAt === "string"
+                  ? o.rtoAt
+                  : new Date(o.rtoAt).toISOString()
+                : null,
               createdAt: typeof o.createdAt === "string" ? o.createdAt : new Date(o.createdAt).toISOString(),
               items: (o.items || []).map((it: any) => ({
                 id: it.id,
                 productId: it.productId || "",
+                slug: it.productSlug || it.slug || "",
                 productName: it.productName,
                 variantName: it.variantName || undefined,
-                image: "/product-samples/1.jpeg",
+                colorName: it.colorName || null,
+                colorHex: it.colorHex || null,
+                image: it.imageUrl || "/product-samples/1.jpeg",
                 unitPrice: Number(it.unitPrice || 0),
                 quantity: Number(it.quantity || 1),
                 discountAmount: Number(it.discountAmount || 0),

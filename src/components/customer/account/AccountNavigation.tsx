@@ -9,6 +9,7 @@ import {
   MapPinIcon,
   LogOutIcon,
   ChevronLeftIcon,
+  StarOutlineIcon,
 } from "@/components/customer/Icons";
 
 interface AccountNavigationProps {
@@ -37,6 +38,13 @@ const NAV_ITEMS: NavItem[] = [
     href: "/account/orders",
     icon: <PackageIcon size={18} />,
     matchPaths: ["/account/orders"],
+  },
+  {
+    id: "reviews",
+    label: "My Reviews",
+    href: "/account/reviews",
+    icon: <StarOutlineIcon size={18} />,
+    matchPaths: ["/account/reviews"],
   },
   {
     id: "addresses",

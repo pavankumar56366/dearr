@@ -6,6 +6,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { HeartIcon, CartIcon, CheckIcon } from "@/components/customer/Icons";
 import ShareProductButton from "@/components/customer/ShareProductButton";
+import { ProductRatingBadge } from "@/components/customer/reviews";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import { useWishlist } from "@/context/WishlistContext";
@@ -27,6 +28,7 @@ export interface ProductCardInput extends CatalogAvailability {
   images?: Array<{ url?: string; storagePath?: string; altText?: string | null } | string>;
   category?: string | { id?: string; name: string; slug?: string } | null;
   hasColors?: boolean;
+  ratingSummary?: { averageRating: number; reviewCount: number } | null;
 }
 
 /**
@@ -201,6 +203,14 @@ export default function ProductCard({ product, compact = false }: ProductCardPro
           {product.name}
         </Link>
 
+        {/* Compact Genuine Rating (hidden when 0 published reviews) */}
+        {product.ratingSummary && product.ratingSummary.reviewCount > 0 && (
+          <ProductRatingBadge
+            averageRating={product.ratingSummary.averageRating}
+            reviewCount={product.ratingSummary.reviewCount}
+            compact={compact}
+          />
+        )}
 
         {/* Price */}
         <div className={compact ? "mt-auto pt-1" : "flex flex-wrap items-baseline gap-x-2 mt-auto pt-1"}>

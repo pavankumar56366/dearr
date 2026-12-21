@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import ShareProductButton from "@/components/customer/ShareProductButton";
+import { ProductRatingBadge } from "@/components/customer/reviews";
 
 type Match = {
   id?: string;
@@ -10,6 +11,7 @@ type Match = {
   name: string;
   description?: string | null;
   price?: number;
+  ratingSummary?: { averageRating: number; reviewCount: number } | null;
 };
 
 export function ProductMatches({ query, onSelect }: { query: string; onSelect?: () => void }) {
@@ -46,7 +48,16 @@ export function ProductMatches({ query, onSelect }: { query: string; onSelect?: 
             onClick={onSelect}
             className="min-w-0 flex-1 rounded-lg px-1 py-1.5 text-sm font-medium text-neutral-900 focus-visible:outline-2 focus-visible:outline-primary flex items-center justify-between gap-3"
           >
-            <span className="truncate">{product.name}</span>
+            <span className="truncate flex items-center gap-2 min-w-0">
+              <span className="truncate">{product.name}</span>
+              {product.ratingSummary && product.ratingSummary.reviewCount > 0 && (
+                <ProductRatingBadge
+                  averageRating={product.ratingSummary.averageRating}
+                  reviewCount={product.ratingSummary.reviewCount}
+                  compact
+                />
+              )}
+            </span>
             {typeof product.price === "number" && (
               <span className="text-xs font-bold text-neutral-600 shrink-0">
                 ₹{Number(product.price).toLocaleString("en-IN")}

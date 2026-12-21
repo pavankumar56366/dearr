@@ -10,9 +10,24 @@ import {
   getSafeStoreSettings,
 } from "@/lib/server/agent-catalog";
 import { getShippingQuote } from "@/lib/server/shipping-quote";
-import { resolveRequestOrigin } from "@/lib/site";
+import { checkRateLimit } from "@/lib/server/settings";
+import { getClientIp, logSecurityEvent } from "@/lib/server/security-log";
+import { getSiteUrl } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
+
+const MCP_CATALOG_CACHE_TTL_MS = 60 * 1000;
+let mcpCatalogCache: { expiresAt: number; data: Awaited<ReturnType<typeof getAgentCatalogSnapshot>> } | null = null;
+
+async function getCachedMcpCatalog() {
+  const now = Date.now();
+  if (mcpCatalogCache && now < mcpCatalogCache.expiresAt) {
+    return mcpCatalogCache.data;
+  }
+  const data = await getAgentCatalogSnapshot(250);
+  mcpCatalogCache = { expiresAt: now + MCP_CATALOG_CACHE_TTL_MS, data };
+  return data;
+}
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -48,7 +63,16 @@ function jsonRpcError(id: string | number | null, code: number, message: string,
 }
 
 export async function GET(request: NextRequest) {
-  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
+  const clientIp = getClientIp(request);
+  const rl = await checkRateLimit(`mcp_get:${clientIp}`, 60, 60);
+  if (!rl.allowed) {
+    logSecurityEvent({ event: "mcp_rate_limited", route: "/api/mcp", ip: clientIp, statusCode: 429 });
+    return NextResponse.json(
+      { ok: false, error: "Too many requests" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+  const origin = getSiteUrl();
   return NextResponse.json(
     {
       name: DEARR_MCP_SERVER_NAME,
@@ -79,12 +103,12 @@ async function executeMcpTool(
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   switch (toolName) {
     case "search_products": {
-      const query = String(args.query || "").trim().toLowerCase();
-      const category = String(args.category || "").trim().toLowerCase();
+      const query = String(args.query || "").trim().slice(0, 120).toLowerCase();
+      const category = String(args.category || "").trim().slice(0, 80).toLowerCase();
       const rawLimit = Number(args.limit ?? 10);
       const limit = Number.isFinite(rawLimit) ? Math.min(25, Math.max(1, Math.trunc(rawLimit))) : 10;
 
-      const snapshot = await getAgentCatalogSnapshot(250);
+      const snapshot = await getCachedMcpCatalog();
       const filtered = snapshot.products
         .filter((p) => {
           const matchesQuery =
@@ -121,7 +145,7 @@ async function executeMcpTool(
     }
 
     case "list_categories": {
-      const snapshot = await getAgentCatalogSnapshot(50);
+      const snapshot = await getCachedMcpCatalog();
       const categories = snapshot.categories.map((c) => ({
         name: c.name,
         slug: c.slug,
@@ -135,7 +159,7 @@ async function executeMcpTool(
     }
 
     case "get_product_details": {
-      const slug = String(args.slug || "").trim();
+      const slug = String(args.slug || "").trim().slice(0, 120);
       if (!slug) {
         return {
           isError: true,
@@ -183,7 +207,10 @@ async function executeMcpTool(
       }
       const paymentMethod = String(args.paymentMethod || "prepaid").toLowerCase() === "cod" ? "cod" : "prepaid";
       const subtotalInr =
-        typeof args.subtotalInr === "number" && Number.isFinite(args.subtotalInr) && args.subtotalInr >= 0
+        typeof args.subtotalInr === "number" &&
+        Number.isFinite(args.subtotalInr) &&
+        args.subtotalInr >= 0 &&
+        args.subtotalInr <= 10_000_000
           ? args.subtotalInr
           : 599;
 
@@ -271,7 +298,13 @@ async function executeMcpTool(
 }
 
 export async function POST(request: NextRequest) {
-  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
+  const clientIp = getClientIp(request);
+  const rl = await checkRateLimit(`mcp_post:${clientIp}`, 30, 60);
+  if (!rl.allowed) {
+    logSecurityEvent({ event: "mcp_rate_limited", route: "/api/mcp", ip: clientIp, statusCode: 429 });
+    return jsonRpcError(null, -32000, "Too many requests. Please try again shortly.", 429);
+  }
+  const origin = getSiteUrl();
   let body: JsonRpcRequest;
 
   try {
@@ -323,10 +356,17 @@ export async function POST(request: NextRequest) {
         const result = await executeMcpTool(toolName, args, origin);
         return jsonRpcSuccess(id, result);
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Tool execution failed";
+        logSecurityEvent({
+          event: "mcp_tool_error",
+          severity: "error",
+          route: "/api/mcp",
+          ip: clientIp,
+          reason: err instanceof Error ? err.message : "Tool execution failed",
+          metadata: { toolName },
+        });
         return jsonRpcSuccess(id, {
           isError: true,
-          content: [{ type: "text", text: message }],
+          content: [{ type: "text", text: "Tool execution failed. Please try again later." }],
         });
       }
     }

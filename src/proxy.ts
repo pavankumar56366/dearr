@@ -19,6 +19,31 @@ function isMarkdownEligiblePath(pathname: string): boolean {
 export function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
 
+  // Enforce HTTPS for external plain-HTTP traffic forwarded behind a reverse proxy in production
+  if (process.env.NODE_ENV === "production") {
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    const hostHeader = (
+      request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+      request.headers.get("host")?.split(",")[0]?.trim() ||
+      ""
+    ).toLowerCase();
+    const isLoopback =
+      hostHeader.startsWith("localhost") ||
+      hostHeader.startsWith("127.0.0.1") ||
+      hostHeader.startsWith("[::1]");
+
+    if (forwardedProto === "http" && !isLoopback) {
+      const canonicalBase = (process.env.NEXT_PUBLIC_APP_URL || "https://dearr.in").trim();
+      try {
+        const canonicalOrigin = new URL(canonicalBase).origin;
+        const redirectUrl = new URL(`${pathname}${request.nextUrl.search}`, canonicalOrigin);
+        return NextResponse.redirect(redirectUrl, 308);
+      } catch {
+        // Fall through if configured origin is malformed
+      }
+    }
+  }
+
   if (
     (request.method === "GET" || request.method === "HEAD") &&
     isMarkdownEligiblePath(pathname)
