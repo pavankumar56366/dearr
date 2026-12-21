@@ -55,6 +55,7 @@ export interface DemoOrder {
   shippingCountry: string;
   rtoAt?: string | null;
   createdAt: string;
+  itemCount?: number;
   items: DemoOrderItem[];
 }
 

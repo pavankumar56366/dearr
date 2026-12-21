@@ -38,14 +38,14 @@ export default function AccountOverview({ orders, reviewCount = 0 }: AccountOver
           icon={<TruckIcon size={18} />}
           label="In Transit"
           value={stats.shipped}
-          href="/account/orders"
+          href="/account/orders?status=shipped"
           color="bg-blue-50 text-blue-700"
         />
         <StatCard
           icon={<CheckIcon size={18} className="stroke-[3]" />}
           label="Delivered"
           value={stats.delivered}
-          href="/account/orders"
+          href="/account/orders?status=delivered"
           color="bg-emerald-50 text-emerald-700"
         />
         <StatCard
