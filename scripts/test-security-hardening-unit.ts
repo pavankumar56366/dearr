@@ -180,6 +180,42 @@ async function run() {
     assert.equal(ok.extension, ".png");
   });
 
+  await test("resolveSessionTtl and JWT expiry honor rememberMe safely", async () => {
+    const remembered = auth.resolveSessionTtl(true);
+    const short = auth.resolveSessionTtl(false);
+    const fallback = auth.resolveSessionTtl(undefined);
+    assert.equal(remembered.expiresIn, "30d");
+    assert.equal(remembered.maxAgeSeconds, 30 * 24 * 60 * 60);
+    assert.equal(short.expiresIn, "24h");
+    assert.equal(short.maxAgeSeconds, 24 * 60 * 60);
+    assert.equal(fallback.expiresIn, "7d");
+    assert.equal(fallback.maxAgeSeconds, 7 * 24 * 60 * 60);
+
+    const cookieOpts = auth.getSessionCookieOptions(remembered.maxAgeSeconds);
+    assert.equal(cookieOpts.maxAge, 30 * 24 * 60 * 60);
+    assert.equal(cookieOpts.httpOnly, true);
+    assert.equal(cookieOpts.sameSite, "lax");
+
+    const prevSecret = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = crypto.randomBytes(32).toString("hex");
+    try {
+      const shortToken = await auth.createSessionToken(
+        { id: "u1", email: "a@example.com", fullName: "Alice", role: "customer" },
+        short.expiresIn
+      );
+      const longToken = await auth.createSessionToken(
+        { id: "u1", email: "a@example.com", fullName: "Alice", role: "customer" },
+        remembered.expiresIn
+      );
+      const shortPayload = await auth.verifySessionToken(shortToken);
+      const longPayload = await auth.verifySessionToken(longToken);
+      assert.equal((shortPayload?.exp ?? 0) - (shortPayload?.iat ?? 0), 24 * 60 * 60);
+      assert.equal((longPayload?.exp ?? 0) - (longPayload?.iat ?? 0), 30 * 24 * 60 * 60);
+    } finally {
+      process.env.AUTH_SECRET = prevSecret;
+    }
+  });
+
   await test("otp.ts contains no hardcoded fallback secret", () => {
     const otpSource = fs.readFileSync(path.resolve("src/lib/server/otp.ts"), "utf8");
     assert.equal(otpSource.includes("dearr_fallback_secret_key"), false);

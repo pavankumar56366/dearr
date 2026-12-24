@@ -11,7 +11,6 @@ export function ResetPasswordView() {
   const searchParams = useSearchParams();
   const tokenParam = searchParams.get("token");
 
-  // Allow explicit demo testing if query parameter exists or tester enables demo mode
   const [activeToken, setActiveToken] = useState<string | null>(tokenParam || null);
 
   const isTokenExpiredOrMissing = !activeToken || activeToken === "expired" || activeToken === "invalid";
@@ -20,19 +19,8 @@ export function ResetPasswordView() {
     <AuthShell
       title="Reset Password"
       subtitle="Create a new secure password for your Dearr account"
-      topAction={{
-        text: "Need to sign in?",
-        linkText: "Log In",
-        href: "/login",
-      }}
-      heroBadge="Account Security • Password Update"
-      heroHeading={
-        <>
-          Security First. <br />
-          <span className="text-secondary">Seamless Access.</span>
-        </>
-      }
-      heroText="Protect your saved 3D printing configurations and orders with an updated, high-entropy password."
+      backHref="/login?mode=password"
+      backLabel="Back to login"
     >
       {isTokenExpiredOrMissing ? (
         <div className="w-full space-y-5 animate-in fade-in duration-200">
@@ -48,8 +36,8 @@ export function ResetPasswordView() {
 
           <div className="flex flex-col gap-2.5 pt-2">
             <Link
-              href="/login"
-              className="w-full h-12 rounded-input bg-primary hover:bg-[#91BC7A] active:scale-98 text-neutral-900 text-sm font-semibold tracking-wide transition-all shadow-xs flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-neutral-900 cursor-pointer"
+              href="/login?mode=password"
+              className="w-full h-12 rounded-full bg-primary hover:bg-[#91BC7A] active:scale-98 text-neutral-900 text-sm font-semibold tracking-wide transition-all shadow-[0_4px_14px_rgba(42,124,19,0.18)] flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-neutral-900 cursor-pointer"
             >
               <span>Back to Login</span>
             </Link>
@@ -68,7 +56,7 @@ export function ResetPasswordView() {
                 onClick={() => setActiveToken("demo_reset_token_xyz123")}
                 className="text-[11px] font-semibold text-neutral-500 hover:text-neutral-800 underline cursor-pointer"
               >
-                ⚡ Test Form with Demo Token
+                Test Form with Demo Token
               </button>
             </div>
           </div>

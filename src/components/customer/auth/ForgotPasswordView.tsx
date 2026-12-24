@@ -9,19 +9,8 @@ export function ForgotPasswordView() {
     <AuthShell
       title="Forgot Password"
       subtitle="Enter your registered email address to receive password recovery instructions"
-      topAction={{
-        text: "Remember your login?",
-        linkText: "Log In",
-        href: "/login",
-      }}
-      heroBadge="Account Security • Quick Recovery"
-      heroHeading={
-        <>
-          Restore Access. <br />
-          <span className="text-secondary">Keep Creating.</span>
-        </>
-      }
-      heroText="Never lose track of your custom 3D prints. Recover your account access safely with encrypted password reset verification."
+      backHref="/login?mode=password"
+      backLabel="Back to login"
     >
       <ForgotPasswordForm />
     </AuthShell>

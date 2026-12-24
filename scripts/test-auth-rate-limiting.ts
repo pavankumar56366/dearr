@@ -193,6 +193,41 @@ async function run() {
     assertTest(legitimateOriginRes.status === 200, "Login with matching Origin header allowed");
 
     // ----------------------------------------------------
+    // TEST 5B: Session TTL honor rememberMe boolean & reject invalid type
+    // ----------------------------------------------------
+    console.log("\n--- Test Group 5B: Session TTL (rememberMe) ---");
+    const makeTtlLoginReq = (rememberMe: unknown) =>
+      new Request("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": TEST_IP,
+          host: "localhost:3000",
+          origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD, rememberMe }),
+      });
+
+    const badTtlRes = await loginModule.POST(makeTtlLoginReq("365d"));
+    assertTest(badTtlRes.status === 400, "Non-boolean rememberMe rejected with 400");
+
+    const shortRes = await loginModule.POST(makeTtlLoginReq(false));
+    const shortCookie = shortRes.headers.get("set-cookie") || "";
+    assertTest(
+      shortRes.status === 200 && shortCookie.includes("Max-Age=86400"),
+      "rememberMe=false sets 24h (86400s) cookie Max-Age",
+      shortCookie
+    );
+
+    const longRes = await loginModule.POST(makeTtlLoginReq(true));
+    const longCookie = longRes.headers.get("set-cookie") || "";
+    assertTest(
+      longRes.status === 200 && longCookie.includes("Max-Age=2592000"),
+      "rememberMe=true sets 30d (2592000s) cookie Max-Age",
+      longCookie
+    );
+
+    // ----------------------------------------------------
     // TEST 6: Constant-time CRON secret verification
     // ----------------------------------------------------
     console.log("\n--- Test Group 6: Constant-time CRON secret verification ---");

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { GoogleIcon, MailIcon, PhoneIcon, SocialIcon } from "./AuthIcons";
-import { UserIcon } from "@/components/customer/Icons";
+import { UserIcon, CheckIcon } from "@/components/customer/Icons";
 import { PasswordField } from "./PasswordField";
 
 interface SignupErrors {
@@ -16,7 +16,16 @@ interface SignupErrors {
   confirmPassword?: string;
 }
 
-export function SignupForm() {
+interface FeedbackState {
+  type: "error" | "success";
+  message: string;
+}
+
+interface SignupFormProps {
+  redirectParam?: string | null;
+}
+
+export function SignupForm({ redirectParam }: SignupFormProps) {
   const router = useRouter();
   const { signup } = useAuth();
   const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -28,14 +37,24 @@ export function SignupForm() {
       }
     };
   }, []);
+
+  const safeRedirect =
+    redirectParam &&
+    redirectParam.startsWith("/") &&
+    !redirectParam.startsWith("//") &&
+    !redirectParam.startsWith("/\\")
+      ? redirectParam
+      : null;
+
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
   const [errors, setErrors] = useState<SignupErrors>({});
   const [isLoading, setIsLoading] = useState(false);
-  const [simulatedFeedback, setSimulatedFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
   const validate = (): boolean => {
     const nextErrors: SignupErrors = {};
@@ -76,7 +95,7 @@ export function SignupForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSimulatedFeedback(null);
+    setFeedback(null);
 
     if (!validate()) {
       return;
@@ -90,24 +109,20 @@ export function SignupForm() {
         email,
         phone,
         password,
+        rememberMe,
       });
 
       if (!result.ok) {
         const errorMsg = result.error || "Registration failed. Please check your details.";
-        setSimulatedFeedback(errorMsg);
+        setFeedback({ type: "error", message: errorMsg });
         if (errorMsg.toLowerCase().includes("email")) {
           setErrors((prev) => ({ ...prev, email: errorMsg }));
         }
       } else {
-        setSimulatedFeedback("Account created successfully! Redirecting...");
-        const redirectParam =
-          typeof window !== "undefined"
-            ? new URLSearchParams(window.location.search).get("redirect")
-            : null;
-        const safeRedirect =
-          redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
-            ? redirectParam
-            : null;
+        setFeedback({
+          type: "success",
+          message: "Account created successfully! Redirecting...",
+        });
         const destination = safeRedirect || "/account";
 
         if (redirectTimerRef.current) {
@@ -121,23 +136,45 @@ export function SignupForm() {
         }, 50);
       }
     } catch {
-      setSimulatedFeedback("Unable to reach the server. Please try again.");
+      setFeedback({
+        type: "error",
+        message: "Unable to reach the server. Please try again.",
+      });
     } finally {
       setIsLoading(false);
     }
   };
 
+  const googleHref = safeRedirect
+    ? `/api/auth/google?redirect=${encodeURIComponent(safeRedirect)}`
+    : "/api/auth/google";
+
+  const loginHref = safeRedirect
+    ? `/login?mode=password&redirect=${encodeURIComponent(safeRedirect)}`
+    : "/login?mode=password";
+
+  const fieldClass = (hasError: boolean) =>
+    `w-full h-12 rounded-xl text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
+      hasError
+        ? "bg-red-50/50 border-error focus:bg-surface focus:ring-2 focus:ring-error/20"
+        : "bg-neutral-100/85 border-transparent hover:bg-neutral-100 focus:bg-surface focus:border-primary focus:ring-2 focus:ring-primary/25"
+    } ${isLoading ? "bg-neutral-100 cursor-not-allowed text-neutral-400" : ""}`;
+
   return (
     <div className="w-full">
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        {/* Simulated feedback banner */}
-        {simulatedFeedback && (
+      <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
+        {/* Feedback banner (distinct error vs success states) */}
+        {feedback && (
           <div
-            role="status"
+            role={feedback.type === "error" ? "alert" : "status"}
             aria-live="polite"
-            className="p-3.5 rounded-xl bg-primary/20 border border-primary text-neutral-900 text-xs font-medium animate-in fade-in duration-200"
+            className={`p-3.5 rounded-xl border text-xs font-medium animate-in fade-in duration-200 ${
+              feedback.type === "error"
+                ? "bg-red-50 border-red-200 text-error"
+                : "bg-primary/20 border-primary text-neutral-900"
+            }`}
           >
-            {simulatedFeedback}
+            {feedback.message}
           </div>
         )}
 
@@ -162,16 +199,12 @@ export function SignupForm() {
                 setFullName(e.target.value);
                 if (errors.fullName) setErrors((prev) => ({ ...prev, fullName: undefined }));
               }}
-              placeholder="e.g. John Doe"
+              placeholder="e.g. Priya Sharma"
               autoComplete="name"
               disabled={isLoading}
               aria-invalid={!!errors.fullName}
               aria-describedby={errors.fullName ? "name-error" : undefined}
-              className={`w-full h-12 pl-10 pr-4 rounded-input bg-surface text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
-                errors.fullName
-                  ? "border-error focus:ring-2 focus:ring-error/20"
-                  : "border-neutral-300 focus:border-primary focus:ring-2 focus:ring-primary/20"
-              } ${isLoading ? "bg-neutral-100 cursor-not-allowed" : ""}`}
+              className={`${fieldClass(!!errors.fullName)} pl-10 pr-4`}
             />
           </div>
           {errors.fullName && (
@@ -209,14 +242,11 @@ export function SignupForm() {
               }}
               placeholder="name@example.com"
               autoComplete="email"
+              inputMode="email"
               disabled={isLoading}
               aria-invalid={!!errors.email}
               aria-describedby={errors.email ? "signup-email-error" : undefined}
-              className={`w-full h-12 pl-10 pr-4 rounded-input bg-surface text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
-                errors.email
-                  ? "border-error focus:ring-2 focus:ring-error/20"
-                  : "border-neutral-300 focus:border-primary focus:ring-2 focus:ring-primary/20"
-              } ${isLoading ? "bg-neutral-100 cursor-not-allowed" : ""}`}
+              className={`${fieldClass(!!errors.email)} pl-10 pr-4`}
             />
           </div>
           {errors.email && (
@@ -243,13 +273,14 @@ export function SignupForm() {
             <span className="absolute left-3.5 text-neutral-400 pointer-events-none flex items-center justify-center">
               <PhoneIcon size={18} />
             </span>
-            <span className="absolute left-10 text-xs font-bold text-neutral-400 select-none">
+            <span className="absolute left-10 text-xs font-bold text-neutral-500 select-none">
               +91
             </span>
             <input
               id="signup-phone"
               name="phone"
               type="tel"
+              inputMode="numeric"
               maxLength={10}
               value={phone}
               onChange={(e) => {
@@ -257,15 +288,11 @@ export function SignupForm() {
                 if (errors.phone) setErrors((prev) => ({ ...prev, phone: undefined }));
               }}
               placeholder="9876543210"
-              autoComplete="tel"
+              autoComplete="tel-national"
               disabled={isLoading}
               aria-invalid={!!errors.phone}
               aria-describedby={errors.phone ? "signup-phone-error" : undefined}
-              className={`w-full h-12 pl-18 pr-4 rounded-input bg-surface text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
-                errors.phone
-                  ? "border-error focus:ring-2 focus:ring-error/20"
-                  : "border-neutral-300 focus:border-primary focus:ring-2 focus:ring-primary/20"
-              } ${isLoading ? "bg-neutral-100 cursor-not-allowed" : ""}`}
+              className={`${fieldClass(!!errors.phone)} pl-18 pr-4`}
             />
           </div>
           {errors.phone && (
@@ -280,12 +307,12 @@ export function SignupForm() {
           )}
         </div>
 
-        {/* Password */}
-        <div className="space-y-1.5">
+        {/* Password & Confirm Password (side-by-side on tablet/desktop) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <PasswordField
             id="signup-password"
             name="password"
-            label="Password (min. 8 characters)"
+            label="Password"
             value={password}
             onChange={(e) => {
               setPassword(e.target.value);
@@ -293,13 +320,10 @@ export function SignupForm() {
             }}
             disabled={isLoading}
             error={errors.password}
-            placeholder="Create password"
+            placeholder="Min. 8 chars"
             autoComplete="new-password"
           />
-        </div>
 
-        {/* Confirm Password */}
-        <div className="space-y-1.5">
           <PasswordField
             id="signup-confirm-password"
             name="confirmPassword"
@@ -307,20 +331,47 @@ export function SignupForm() {
             value={confirmPassword}
             onChange={(e) => {
               setConfirmPassword(e.target.value);
-              if (errors.confirmPassword) setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+              if (errors.confirmPassword) {
+                setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+              }
             }}
             disabled={isLoading}
             error={errors.confirmPassword}
-            placeholder="Repeat password"
+            placeholder="Re-enter"
             autoComplete="new-password"
           />
         </div>
 
-        {/* Primary Create Account Button */}
+        {/* Remember me */}
+        <label
+          htmlFor="signup-remember"
+          className="inline-flex items-center gap-2.5 text-xs font-medium text-neutral-700 cursor-pointer select-none min-h-9"
+        >
+          <span className="relative flex items-center justify-center w-5 h-5">
+            <input
+              id="signup-remember"
+              name="rememberMe"
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              disabled={isLoading}
+              className="peer sr-only"
+            />
+            <span className="w-5 h-5 rounded-md border border-neutral-300 bg-neutral-100/80 transition-colors peer-checked:bg-primary peer-checked:border-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary flex items-center justify-center text-neutral-900">
+              {rememberMe && <CheckIcon size={12} strokeWidth={3} />}
+            </span>
+          </span>
+          <span>
+            Remember me{" "}
+            <span className="text-neutral-500 font-normal">(30 days)</span>
+          </span>
+        </label>
+
+        {/* Primary Create Account Pill Button */}
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full h-12 rounded-input bg-primary hover:bg-[#91BC7A] active:scale-98 text-neutral-900 text-sm font-semibold tracking-wide transition-all shadow-xs flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-neutral-900 disabled:opacity-60 disabled:cursor-not-allowed mt-2 cursor-pointer"
+          className="w-full h-12 rounded-full bg-primary hover:bg-[#91BC7A] active:scale-98 text-neutral-900 text-sm font-semibold tracking-wide transition-all shadow-[0_4px_14px_rgba(42,124,19,0.18)] flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-neutral-900 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
         >
           {isLoading ? (
             <>
@@ -348,69 +399,51 @@ export function SignupForm() {
               <span>Creating Account...</span>
             </>
           ) : (
-            <span>Create Account</span>
+            <span>Sign up</span>
           )}
         </button>
 
-        {/* Divider: Or */}
-        <div className="relative py-1 flex items-center justify-center">
+        {/* Divider */}
+        <div className="relative py-1.5 flex items-center justify-center">
           <div className="w-full border-t border-neutral-200" />
-          <span className="absolute px-3 bg-surface text-xs text-neutral-400 font-medium">
-            or
+          <span className="absolute px-3 bg-surface text-xs text-neutral-500 font-medium">
+            or continue with
           </span>
         </div>
 
-        {/* Mock Google Button */}
-        <button
-          type="button"
-          disabled={isLoading}
-          onClick={() => {
-            setSimulatedFeedback("Google OAuth registration is scheduled for subsequent authentication phase.");
-          }}
-          className="w-full h-12 rounded-input border border-neutral-300 bg-surface hover:bg-neutral-100/60 active:scale-98 transition-all flex items-center justify-center gap-3 text-sm font-medium text-neutral-900 focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+        {/* Real Google OAuth Button */}
+        <a
+          href={googleHref}
+          id="google-signup-btn"
+          aria-label="Sign up with Google"
+          className={`w-full h-12 rounded-xl border border-neutral-200 bg-surface hover:bg-neutral-100/80 active:scale-98 transition-all flex items-center justify-center gap-3 text-sm font-semibold text-neutral-900 focus-visible:outline-2 focus-visible:outline-primary ${isLoading ? "pointer-events-none opacity-60" : ""}`}
         >
           <GoogleIcon size={18} />
-          <span>Sign up with Google</span>
-        </button>
+          <span>Continue with Google</span>
+        </a>
 
         {/* Existing customer login link */}
         <p className="text-center text-xs text-neutral-600 pt-2">
           Already have an account?{" "}
           <Link
-            href="/login"
-            onClick={(e) => {
-              if (typeof window === "undefined") return;
-              const redir = new URLSearchParams(window.location.search).get("redirect");
-              if (redir && redir.startsWith("/") && !redir.startsWith("//")) {
-                e.preventDefault();
-                router.push(`/login?redirect=${encodeURIComponent(redir)}`);
-              }
-            }}
-            className="font-semibold text-neutral-900 hover:text-primary transition-colors underline focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+            href={loginHref}
+            className="font-semibold text-neutral-900 hover:text-success transition-colors underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
           >
-            Log in
+            Sign in
           </Link>
         </p>
 
-        {/* Social Icons */}
-        <div className="pt-2 flex items-center justify-center gap-4 text-neutral-400">
-          <span className="p-2 rounded-full hover:text-neutral-700 transition-colors cursor-pointer">
-            <SocialIcon name="facebook" size={16} />
-            <span className="sr-only">Facebook</span>
-          </span>
-          <span className="p-2 rounded-full hover:text-neutral-700 transition-colors cursor-pointer">
-            <SocialIcon name="twitter" size={16} />
-            <span className="sr-only">Twitter</span>
-          </span>
+        {/* Instagram link (required by scripts/verify-11-features.mjs) */}
+        <div className="pt-1 flex items-center justify-center">
           <a
             href="https://www.instagram.com/dearr.in_?utm_source=ig_web_button_share_sheet&stkn=ZDNlZDc0MzIxNw=="
             target="_blank"
             rel="noopener noreferrer"
-            className="p-2 rounded-full hover:text-pink-600 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors focus-visible:outline-2 focus-visible:outline-primary"
             aria-label="Follow Dearr on Instagram (opens in new tab)"
           >
-            <SocialIcon name="instagram" size={16} />
-            <span className="sr-only">Instagram</span>
+            <SocialIcon name="instagram" size={14} />
+            <span>Follow @dearr.in_</span>
           </a>
         </div>
       </form>

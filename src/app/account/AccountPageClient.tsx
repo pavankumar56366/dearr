@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -43,6 +44,9 @@ export default function AccountPageClient() {
   const [reviewCount, setReviewCount] = useState<number>(0);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const signOutTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
@@ -133,13 +137,37 @@ export default function AccountPageClient() {
     setShowSignOutConfirm(true);
   };
 
+  const closeSignOutConfirm = () => {
+    if (isSigningOut) return;
+    setShowSignOutConfirm(false);
+    requestAnimationFrame(() => signOutTriggerRef.current?.focus());
+  };
+
+  useEffect(() => {
+    if (!showSignOutConfirm) return;
+    cancelBtnRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSigningOut) {
+        setShowSignOutConfirm(false);
+        requestAnimationFrame(() => signOutTriggerRef.current?.focus());
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showSignOutConfirm, isSigningOut]);
+
   const confirmSignOut = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
     try {
       await logout();
     } catch {
       // Silent catch
+    } finally {
+      setIsSigningOut(false);
+      setShowSignOutConfirm(false);
     }
-    setShowSignOutConfirm(false);
     router.push("/login");
   };
 
@@ -159,53 +187,81 @@ export default function AccountPageClient() {
 
   return (
     <AccountShell>
-      {/* Sign-out confirmation overlay */}
-      {showSignOutConfirm && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-neutral-900/40 backdrop-blur-sm">
+      {/* Logout confirmation bottom sheet (mobile) / centered modal (desktop) */}
+      {showSignOutConfirm &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="bg-surface rounded-2xl shadow-modal border border-neutral-200 p-6 w-full max-w-sm"
-            role="alertdialog"
-            aria-labelledby="signout-title"
-            aria-describedby="signout-desc"
+            className="fixed inset-0 z-[70] flex items-end md:items-center justify-center md:p-4 bg-neutral-900/50 backdrop-blur-[2px]"
+            onClick={closeSignOutConfirm}
           >
-            <h3
-              id="signout-title"
-              className="text-lg font-bold text-neutral-900 mb-1"
+            <div
+              className="w-full md:max-w-sm bg-surface rounded-t-[28px] md:rounded-[24px] shadow-[0_12px_40px_rgba(32,33,36,0.18)] border-t md:border border-neutral-200/80 px-6 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:p-7 animate-in slide-in-from-bottom-3 md:zoom-in-95 duration-200"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="signout-title"
+              aria-describedby="signout-desc"
+              onClick={(e) => e.stopPropagation()}
             >
-              Sign Out?
-            </h3>
-            <p
-              id="signout-desc"
-              className="text-sm text-neutral-500 mb-5"
-            >
-              You&apos;ll need to log in again to access your account and order history.
-            </p>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={confirmSignOut}
-                className="flex-1 h-11 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-all active:scale-95"
+              {/* Mobile bottom-sheet grab handle */}
+              <div
+                className="md:hidden mx-auto mb-4 h-1 w-10 rounded-full bg-neutral-300"
+                aria-hidden="true"
+              />
+
+              <h3
+                id="signout-title"
+                className="text-center font-display text-2xl font-bold text-error mb-3.5"
               >
-                Sign Out
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSignOutConfirm(false)}
-                className="flex-1 h-11 rounded-xl border border-neutral-300 text-neutral-700 hover:bg-neutral-50 text-sm font-medium transition-all active:scale-95"
-              >
-                Cancel
-              </button>
+                Logout
+              </h3>
+
+              <div className="border-t border-neutral-200/90 pt-4 pb-6 text-center">
+                <p className="text-base font-semibold text-neutral-900">
+                  Are you sure you want to log out?
+                </p>
+                <p
+                  id="signout-desc"
+                  className="text-xs text-neutral-500 mt-1.5"
+                >
+                  You&apos;ll need to sign in again to access your orders and wishlist.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  ref={cancelBtnRef}
+                  type="button"
+                  disabled={isSigningOut}
+                  onClick={closeSignOutConfirm}
+                  className="flex-1 h-12 rounded-full bg-neutral-100 hover:bg-neutral-200/80 text-neutral-900 text-sm font-semibold transition-all active:scale-95 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSigningOut}
+                  onClick={confirmSignOut}
+                  className="flex-1 h-12 rounded-full bg-error hover:bg-[#a60606] text-white text-sm font-semibold transition-all active:scale-95 shadow-[0_4px_14px_rgba(192,7,7,0.20)] focus-visible:outline-2 focus-visible:outline-neutral-900 disabled:opacity-60 cursor-pointer"
+                >
+                  {isSigningOut ? "Logging out..." : "Yes, Logout"}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       <div className="space-y-6">
         <AccountOverview orders={orders} reviewCount={reviewCount} />
         <OrderHistory orders={orders} compact />
-        <button type="button" onClick={handleSignOut}
-          className="min-h-11 w-full rounded-xl border border-neutral-300 bg-surface px-5 text-sm font-semibold text-red-700 hover:bg-red-50">
-          Sign Out
+        <button
+          ref={signOutTriggerRef}
+          type="button"
+          onClick={handleSignOut}
+          className="min-h-12 w-full rounded-full border border-neutral-300 bg-surface px-5 text-sm font-semibold text-error hover:bg-red-50 transition-colors cursor-pointer"
+        >
+          Log out
         </button>
       </div>
     </AccountShell>

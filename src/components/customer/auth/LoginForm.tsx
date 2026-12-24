@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { MailIcon, GoogleIcon, SocialIcon } from "./AuthIcons";
+import { CheckIcon } from "@/components/customer/Icons";
 import { PasswordField } from "./PasswordField";
 
 /** Maps Google OAuth callback error codes to user-friendly messages. */
@@ -19,12 +20,23 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   email_exists_use_password:
     "An account with this email already exists. Please sign in with your email and password, or use the Forgot Password link.",
   account_conflict: "A Google account conflict was detected. Please contact support.",
+  account_suspended: "Your account has been suspended. Please contact support.",
   profile_error: "Could not create or load your account. Please try again or contact support.",
   oauth_config_error: "Google sign-in is temporarily unavailable. Please use email and password.",
   server_error: "An unexpected error occurred during Google sign-in. Please try again.",
 };
 
-export function LoginForm({ oauthError }: { oauthError?: string | null }) {
+interface FeedbackState {
+  type: "error" | "success";
+  message: string;
+}
+
+interface LoginFormProps {
+  oauthError?: string | null;
+  redirectParam?: string | null;
+}
+
+export function LoginForm({ oauthError, redirectParam }: LoginFormProps) {
   const router = useRouter();
   const { login } = useAuth();
   const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -36,13 +48,27 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
       }
     };
   }, []);
+
+  const safeRedirect =
+    redirectParam &&
+    redirectParam.startsWith("/") &&
+    !redirectParam.startsWith("//") &&
+    !redirectParam.startsWith("/\\")
+      ? redirectParam
+      : null;
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [isLoading, setIsLoading] = useState(false);
-  const [simulatedFeedback, setSimulatedFeedback] = useState<string | null>(
-    // Show friendly OAuth error message on mount if redirected from Google callback
-    oauthError ? (OAUTH_ERROR_MESSAGES[oauthError] ?? "Google sign-in failed. Please try again.") : null
+  const [feedback, setFeedback] = useState<FeedbackState | null>(
+    oauthError
+      ? {
+          type: "error",
+          message: OAUTH_ERROR_MESSAGES[oauthError] ?? "Google sign-in failed. Please try again.",
+        }
+      : null
   );
 
   const validate = () => {
@@ -64,7 +90,7 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSimulatedFeedback(null);
+    setFeedback(null);
 
     if (!validate()) {
       return;
@@ -73,20 +99,18 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
     setIsLoading(true);
 
     try {
-      const result = await login(email, password);
+      const result = await login(email, password, rememberMe);
 
       if (!result.ok) {
-        setSimulatedFeedback(result.error || "Invalid email or password.");
+        setFeedback({
+          type: "error",
+          message: result.error || "Invalid email or password.",
+        });
       } else {
-        setSimulatedFeedback("Login successful! Redirecting...");
-        const redirectParam =
-          typeof window !== "undefined"
-            ? new URLSearchParams(window.location.search).get("redirect")
-            : null;
-        const safeRedirect =
-          redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
-            ? redirectParam
-            : null;
+        setFeedback({
+          type: "success",
+          message: "Login successful! Redirecting...",
+        });
         const destination = safeRedirect || "/account";
 
         if (redirectTimerRef.current) {
@@ -100,22 +124,38 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
         }, 50);
       }
     } catch {
-      setSimulatedFeedback("Unable to reach the server. Please try again.");
+      setFeedback({
+        type: "error",
+        message: "Unable to reach the server. Please try again.",
+      });
     } finally {
       setIsLoading(false);
     }
   };
 
+  const googleHref = safeRedirect
+    ? `/api/auth/google?redirect=${encodeURIComponent(safeRedirect)}`
+    : "/api/auth/google";
+
+  const signupHref = safeRedirect
+    ? `/signup?redirect=${encodeURIComponent(safeRedirect)}`
+    : "/signup";
+
   return (
     <div className="w-full">
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        {/* Simulated feedback banner */}
-        {simulatedFeedback && (
+        {/* Feedback banner (distinct error vs success states) */}
+        {feedback && (
           <div
-            role="status"
-            className="p-3 rounded-xl bg-primary/20 border border-primary text-neutral-900 text-xs font-medium animate-in fade-in duration-200"
+            role={feedback.type === "error" ? "alert" : "status"}
+            aria-live="polite"
+            className={`p-3.5 rounded-xl border text-xs font-medium animate-in fade-in duration-200 ${
+              feedback.type === "error"
+                ? "bg-red-50 border-red-200 text-error"
+                : "bg-primary/20 border-primary text-neutral-900"
+            }`}
           >
-            {simulatedFeedback}
+            {feedback.message}
           </div>
         )}
 
@@ -142,14 +182,15 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
               }}
               placeholder="name@example.com"
               autoComplete="email"
+              inputMode="email"
               disabled={isLoading}
               aria-invalid={!!errors.email}
               aria-describedby={errors.email ? "email-error" : undefined}
-              className={`w-full h-12 pl-10 pr-4 rounded-input bg-surface text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
+              className={`w-full h-12 pl-10 pr-4 rounded-xl text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
                 errors.email
-                  ? "border-error focus:ring-2 focus:ring-error/20"
-                  : "border-neutral-300 focus:border-primary focus:ring-2 focus:ring-primary/20"
-              } ${isLoading ? "bg-neutral-100 cursor-not-allowed" : ""}`}
+                  ? "bg-red-50/50 border-error focus:bg-surface focus:ring-2 focus:ring-error/20"
+                  : "bg-neutral-100/85 border-transparent hover:bg-neutral-100 focus:bg-surface focus:border-primary focus:ring-2 focus:ring-primary/25"
+              } ${isLoading ? "bg-neutral-100 cursor-not-allowed text-neutral-400" : ""}`}
             />
           </div>
           {errors.email && (
@@ -165,65 +206,60 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
         </div>
 
         {/* Password Field with Show/Hide Toggle */}
-        <div className="space-y-1.5">
-          <PasswordField
-            id="login-password"
-            name="password"
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              if (errors.password) {
-                setErrors((prev) => ({ ...prev, password: undefined }));
-              }
-            }}
-            disabled={isLoading}
-            error={errors.password}
-            placeholder="••••••••"
-          />
-
-          {/* Forgot Password Link */}
-          <div className="flex justify-end pt-0.5">
-            <Link
-              href="/forgot-password"
-              className="text-xs font-medium text-neutral-700 hover:text-error transition-colors focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
-            >
-              Forgot password?
-            </Link>
-          </div>
-        </div>
-
-        {/* Divider: Or */}
-        <div className="relative py-2 flex items-center justify-center">
-          <div className="w-full border-t border-neutral-200" />
-          <span className="absolute px-3 bg-surface text-xs text-neutral-400 font-medium">
-            or
-          </span>
-        </div>
-
-        {/* Google OAuth Button — initiates server-side OAuth flow */}
-        <a
-          href="/api/auth/google"
-          id="google-signin-btn"
-          aria-label="Continue with Google"
-          onClick={(e) => {
-            if (typeof window === "undefined" || isLoading) return;
-            const redir = new URLSearchParams(window.location.search).get("redirect");
-            if (redir && redir.startsWith("/") && !redir.startsWith("//")) {
-              e.preventDefault();
-              window.location.href = `/api/auth/google?redirect=${encodeURIComponent(redir)}`;
+        <PasswordField
+          id="login-password"
+          name="password"
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            if (errors.password) {
+              setErrors((prev) => ({ ...prev, password: undefined }));
             }
           }}
-          className={`w-full h-12 rounded-input border border-neutral-300 bg-surface hover:bg-neutral-100/60 active:scale-98 transition-all flex items-center justify-center gap-3 text-sm font-medium text-neutral-900 focus-visible:outline-2 focus-visible:outline-primary ${isLoading ? "pointer-events-none opacity-60" : ""}`}
-        >
-          <GoogleIcon size={18} />
-          <span>Continue with Google</span>
-        </a>
+          disabled={isLoading}
+          error={errors.password}
+          placeholder="••••••••"
+        />
 
-        {/* Primary Login Button */}
+        {/* Remember me + Forgot Password row */}
+        <div className="flex items-center justify-between gap-3 pt-0.5">
+          <label
+            htmlFor="login-remember"
+            className="inline-flex items-center gap-2.5 text-xs font-medium text-neutral-700 cursor-pointer select-none min-h-9"
+          >
+            <span className="relative flex items-center justify-center w-5 h-5">
+              <input
+                id="login-remember"
+                name="rememberMe"
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                disabled={isLoading}
+                className="peer sr-only"
+              />
+              <span className="w-5 h-5 rounded-md border border-neutral-300 bg-neutral-100/80 transition-colors peer-checked:bg-primary peer-checked:border-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary flex items-center justify-center text-neutral-900">
+                {rememberMe && <CheckIcon size={12} strokeWidth={3} />}
+              </span>
+            </span>
+            <span>
+              Remember me{" "}
+              <span className="text-neutral-500 font-normal">(30 days)</span>
+            </span>
+          </label>
+
+          <Link
+            href="/forgot-password"
+            className="text-xs font-semibold text-neutral-700 hover:text-error transition-colors focus-visible:outline-2 focus-visible:outline-primary rounded-sm whitespace-nowrap"
+          >
+            Forgot password?
+          </Link>
+        </div>
+
+        {/* Primary Login Pill Button */}
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full h-12 rounded-input bg-primary hover:bg-[#91BC7A] active:scale-98 text-neutral-900 text-sm font-semibold tracking-wide transition-all shadow-xs flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-neutral-900 disabled:opacity-60 disabled:cursor-not-allowed"
+          className="w-full h-12 rounded-full bg-primary hover:bg-[#91BC7A] active:scale-98 text-neutral-900 text-sm font-semibold tracking-wide transition-all shadow-[0_4px_14px_rgba(42,124,19,0.18)] flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-neutral-900 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
         >
           {isLoading ? (
             <>
@@ -251,48 +287,51 @@ export function LoginForm({ oauthError }: { oauthError?: string | null }) {
               <span>Signing in...</span>
             </>
           ) : (
-            <span>Login</span>
+            <span>Sign in</span>
           )}
         </button>
+
+        {/* Divider */}
+        <div className="relative py-2 flex items-center justify-center">
+          <div className="w-full border-t border-neutral-200" />
+          <span className="absolute px-3 bg-surface text-xs text-neutral-500 font-medium">
+            or continue with
+          </span>
+        </div>
+
+        {/* Google OAuth Button — real server-side OAuth flow */}
+        <a
+          href={googleHref}
+          id="google-signin-btn"
+          aria-label="Continue with Google"
+          className={`w-full h-12 rounded-xl border border-neutral-200 bg-surface hover:bg-neutral-100/80 active:scale-98 transition-all flex items-center justify-center gap-3 text-sm font-semibold text-neutral-900 focus-visible:outline-2 focus-visible:outline-primary ${isLoading ? "pointer-events-none opacity-60" : ""}`}
+        >
+          <GoogleIcon size={18} />
+          <span>Continue with Google</span>
+        </a>
 
         {/* Sign up prompt */}
         <p className="text-center text-xs text-neutral-600 pt-2">
           Don&apos;t have an account?{" "}
           <Link
-            href="/signup"
-            onClick={(e) => {
-              if (typeof window === "undefined") return;
-              const redir = new URLSearchParams(window.location.search).get("redirect");
-              if (redir && redir.startsWith("/") && !redir.startsWith("//")) {
-                e.preventDefault();
-                router.push(`/signup?redirect=${encodeURIComponent(redir)}`);
-              }
-            }}
-            className="font-semibold text-neutral-900 hover:text-primary transition-colors underline focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+            href={signupHref}
+            className="font-semibold text-neutral-900 hover:text-success transition-colors underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
           >
             Sign up
           </Link>
         </p>
 
-        {/* Social / Trust Icons Footer (from references) */}
-        <div className="pt-4 flex items-center justify-center gap-4 text-neutral-400">
-          <span className="p-2 rounded-full hover:text-neutral-700 transition-colors cursor-pointer">
-            <SocialIcon name="facebook" size={16} />
-            <span className="sr-only">Facebook</span>
-          </span>
-          <span className="p-2 rounded-full hover:text-neutral-700 transition-colors cursor-pointer">
-            <SocialIcon name="twitter" size={16} />
-            <span className="sr-only">Twitter</span>
-          </span>
+        {/* Instagram link (required by scripts/verify-11-features.mjs) */}
+        <div className="pt-2 flex items-center justify-center">
           <a
             href="https://www.instagram.com/dearr.in_?utm_source=ig_web_button_share_sheet&stkn=ZDNlZDc0MzIxNw=="
             target="_blank"
             rel="noopener noreferrer"
-            className="p-2 rounded-full hover:text-pink-600 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors focus-visible:outline-2 focus-visible:outline-primary"
             aria-label="Follow Dearr on Instagram (opens in new tab)"
           >
-            <SocialIcon name="instagram" size={16} />
-            <span className="sr-only">Instagram</span>
+            <SocialIcon name="instagram" size={14} />
+            <span>Follow @dearr.in_</span>
           </a>
         </div>
       </form>

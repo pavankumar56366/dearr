@@ -4,6 +4,7 @@ import {
   createProfile,
   hashPassword,
   createSessionToken,
+  resolveSessionTtl,
   setSessionCookie,
   attachSessionCookie,
   checkRateLimit,
@@ -74,6 +75,14 @@ export async function POST(request: Request) {
     const rawEmail = payload.email;
     const rawPassword = payload.password;
     const rawPhone = payload.phone;
+
+    if (payload.rememberMe !== undefined && typeof payload.rememberMe !== "boolean") {
+      return NextResponse.json(
+        { ok: false, error: "Invalid rememberMe option" },
+        { status: 400 }
+      );
+    }
+    const rememberMe = payload.rememberMe;
 
     // Validate Name
     if (!rawName || typeof rawName !== "string") {
@@ -199,9 +208,10 @@ export async function POST(request: Request) {
       statusCode: 201,
     });
 
-    // Create signed session token
-    const token = await createSessionToken(newUser);
-    await setSessionCookie(token);
+    // Create signed session token with server-controlled TTL
+    const { expiresIn, maxAgeSeconds } = resolveSessionTtl(rememberMe);
+    const token = await createSessionToken(newUser, expiresIn);
+    await setSessionCookie(token, maxAgeSeconds);
 
     // Return sanitized customer data (never expose password_hash)
     const response = jsonPrivate(
@@ -219,7 +229,7 @@ export async function POST(request: Request) {
       { status: 201 }
     );
 
-    attachSessionCookie(response, token);
+    attachSessionCookie(response, token, maxAgeSeconds);
     return response;
   } catch (err: unknown) {
     if (err instanceof AuthError) {
