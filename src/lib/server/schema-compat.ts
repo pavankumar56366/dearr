@@ -2,6 +2,7 @@ import "server-only";
 import { query } from "./db";
 
 export interface SchemaCapabilities {
+  categoriesHasImageUrl: boolean;
   productsHasHasColors: boolean;
   productsHasCodEnabled: boolean;
   productsHasCodFee: boolean;
@@ -29,6 +30,7 @@ export interface SchemaCapabilities {
 }
 
 const ALL_FALSE_CAPABILITIES: SchemaCapabilities = {
+  categoriesHasImageUrl: false,
   productsHasHasColors: false,
   productsHasCodEnabled: false,
   productsHasCodFee: false,
@@ -72,7 +74,7 @@ async function fetchSchemaSnapshot(): Promise<{
        FROM information_schema.TABLES
        WHERE table_schema = DATABASE()
          AND table_name IN (
-           'products', 'product_colors', 'product_images', 'product_variants',
+           'categories', 'products', 'product_colors', 'product_images', 'product_variants',
            'stock_reservations', 'checkout_attempts', 'orders',
            'order_shipments', 'shipment_tracking_events', 'reviews', 'marketing_reviews',
            'review_images', 'review_helpful_votes', 'review_reports', 'review_replies',
@@ -84,7 +86,7 @@ async function fetchSchemaSnapshot(): Promise<{
        FROM information_schema.COLUMNS
        WHERE table_schema = DATABASE()
          AND table_name IN (
-           'products', 'product_images', 'product_variants',
+           'categories', 'products', 'product_images', 'product_variants',
            'stock_reservations', 'orders', 'order_shipments', 'reviews'
          )`
     ),
@@ -134,6 +136,7 @@ async function safeExecuteDdl(sql: string): Promise<void> {
 
 function toCapabilities(columns: Map<string, Set<string>>, tables?: Set<string>): SchemaCapabilities {
   return {
+    categoriesHasImageUrl: hasCol(columns, "categories", "image_url"),
     productsHasHasColors: hasCol(columns, "products", "has_colors"),
     productsHasCodEnabled: hasCol(columns, "products", "cod_enabled"),
     productsHasCodFee: hasCol(columns, "products", "cod_fee"),
@@ -168,6 +171,7 @@ function toCapabilities(columns: Map<string, Set<string>>, tables?: Set<string>)
 
 function allRequiredPresent(caps: SchemaCapabilities, tables: Set<string>): boolean {
   return (
+    caps.categoriesHasImageUrl &&
     caps.productsHasHasColors &&
     caps.productsHasCodEnabled &&
     caps.productsHasCodFee &&
@@ -200,6 +204,13 @@ async function runSchemaSync(): Promise<SchemaCapabilities> {
   if (allRequiredPresent(initialCaps, initial.tables)) {
     cachedCapabilities = initialCaps;
     return initialCaps;
+  }
+
+  // Ensure categories.image_url (Migration 019)
+  if (initial.tables.has("categories") && !initialCaps.categoriesHasImageUrl) {
+    await safeExecuteDdl(
+      "ALTER TABLE `categories` ADD COLUMN `image_url` VARCHAR(500) DEFAULT NULL AFTER `description`"
+    );
   }
 
   // Ensure product_colors table exists (from Migration 006)

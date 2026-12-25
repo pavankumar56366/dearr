@@ -253,10 +253,12 @@ export function AdminCategoryForm({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.ok || !data.category) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data?.category) {
         setIsSubmitting(false);
-        setSaveError(data.error || "Failed to save category. Please check details.");
+        const msg = data?.error || `Failed to save category (HTTP ${res.status}).`;
+        const hint = typeof data?.hint === "string" && data.hint ? ` ${data.hint}` : "";
+        setSaveError(`${msg}${hint}`);
         return;
       }
 

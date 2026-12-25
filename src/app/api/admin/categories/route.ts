@@ -5,6 +5,7 @@ import {
   listCategories,
   createCategory,
   CategoryValidationError,
+  classifyCategoryDbError,
   assertSafeOrigin,
   jsonPrivate,
 } from "@/lib/server";
@@ -104,8 +105,16 @@ export async function POST(request: Request) {
   } catch (err: unknown) {
     if (err instanceof CategoryValidationError) {
       return NextResponse.json(
-        { ok: false, error: err.message },
+        { ok: false, error: err.message, code: "VALIDATION_ERROR" },
         { status: err.statusCode }
+      );
+    }
+    const dbErr = classifyCategoryDbError(err);
+    if (dbErr) {
+      console.error("[POST /api/admin/categories]", { code: dbErr.code, statusCode: dbErr.statusCode });
+      return NextResponse.json(
+        { ok: false, error: dbErr.error, code: dbErr.code, hint: dbErr.hint },
+        { status: dbErr.statusCode }
       );
     }
     return handleAuthError(err, "Failed to create category");

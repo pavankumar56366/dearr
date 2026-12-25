@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "crypto";
 import { query } from "./db";
 import { normalizeCategorySlug } from "../category-slugs";
+import { getSchemaCapabilities } from "./schema-compat";
 
 // ---------------------------------------------------------------------------
 // Interfaces
@@ -55,6 +56,82 @@ export class CategoryValidationError extends Error {
     this.name = "CategoryValidationError";
     this.statusCode = statusCode;
   }
+}
+
+export interface ClassifiedCategoryDbError {
+  statusCode: number;
+  code: string;
+  error: string;
+  hint: string;
+}
+
+/**
+ * Maps known MySQL errors during admin category create/update into safe,
+ * human-readable responses without leaking SQL queries or credentials.
+ */
+export function classifyCategoryDbError(
+  err: unknown
+): ClassifiedCategoryDbError | null {
+  if (!err || typeof err !== "object") return null;
+  const e = err as { code?: string; errno?: number; sqlMessage?: string };
+  const code = e.code || "";
+  const errno = e.errno;
+  const sqlMsg = typeof e.sqlMessage === "string" ? e.sqlMessage : "";
+
+  if (code === "ER_DUP_ENTRY" || errno === 1062) {
+    if (/slug/i.test(sqlMsg)) {
+      return {
+        statusCode: 409,
+        code: "DUPLICATE_SLUG",
+        error: "A category with this URL slug already exists.",
+        hint: "Change the category name or URL slug so it is unique.",
+      };
+    }
+    return {
+      statusCode: 409,
+      code: "DUPLICATE_ENTRY",
+      error: "A duplicate category value already exists.",
+      hint: "Check that the category name and URL slug are unique.",
+    };
+  }
+
+  if (code === "ER_DATA_TOO_LONG" || errno === 1406) {
+    return {
+      statusCode: 400,
+      code: "DATA_TOO_LONG",
+      error: "One of the category fields exceeds the allowed length.",
+      hint: "Shorten the name, slug, or description and try again.",
+    };
+  }
+
+  if (code === "ER_BAD_NULL_ERROR" || errno === 1048) {
+    return {
+      statusCode: 400,
+      code: "MISSING_REQUIRED_FIELD",
+      error: "A required category field is missing.",
+      hint: "Ensure Category Name and URL Slug are filled in.",
+    };
+  }
+
+  if (code === "ER_BAD_FIELD_ERROR" || errno === 1054) {
+    return {
+      statusCode: 500,
+      code: "SCHEMA_MISMATCH",
+      error: "The database schema is missing a column expected for categories.",
+      hint: "Run database/migrations/019_category_images.sql on the MySQL database.",
+    };
+  }
+
+  if (code === "ECONNREFUSED" || code === "PROTOCOL_CONNECTION_LOST") {
+    return {
+      statusCode: 503,
+      code: "DB_UNAVAILABLE",
+      error: "Could not connect to the MySQL database.",
+      hint: "Verify the MySQL server is running and try again.",
+    };
+  }
+
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -311,12 +388,27 @@ export async function createCategory(
 
   const imageUrl = validateCategoryImageUrl(input.imageUrl);
   const isActive = input.isActive !== undefined ? Boolean(input.isActive) : true;
+  const schemaCaps = await getSchemaCapabilities();
+
+  if (imageUrl !== null && !schemaCaps.categoriesHasImageUrl) {
+    throw new CategoryValidationError(
+      "Category images are not enabled yet in this database (missing categories.image_url column). Run database/migrations/019_category_images.sql and try again.",
+      409
+    );
+  }
 
   // Insert
-  await query<any>(
-    `INSERT INTO categories (id, name, slug, description, image_url, is_active) VALUES (?, ?, ?, ?, ?, ?)`,
-    [id, name, slug, description, imageUrl, isActive ? 1 : 0]
-  );
+  if (schemaCaps.categoriesHasImageUrl) {
+    await query<any>(
+      `INSERT INTO categories (id, name, slug, description, image_url, is_active) VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, name, slug, description, imageUrl, isActive ? 1 : 0]
+    );
+  } else {
+    await query<any>(
+      `INSERT INTO categories (id, name, slug, description, is_active) VALUES (?, ?, ?, ?, ?)`,
+      [id, name, slug, description, isActive ? 1 : 0]
+    );
+  }
 
   // Fetch and return the created category
   const created = await findCategoryById(id, true);
@@ -395,7 +487,16 @@ export async function updateCategory(
   // imageUrl update
   if (input.imageUrl !== undefined) {
     const validatedImageUrl = validateCategoryImageUrl(input.imageUrl);
-    if (validatedImageUrl === null) {
+    const schemaCaps = await getSchemaCapabilities();
+    if (!schemaCaps.categoriesHasImageUrl) {
+      if (validatedImageUrl !== null) {
+        throw new CategoryValidationError(
+          "Category images are not enabled yet in this database (missing categories.image_url column). Run database/migrations/019_category_images.sql and try again.",
+          409
+        );
+      }
+      // If caller sent null/empty while column is absent, skip image_url so other edits succeed
+    } else if (validatedImageUrl === null) {
       fields.push("image_url = NULL");
     } else {
       fields.push("image_url = ?");
