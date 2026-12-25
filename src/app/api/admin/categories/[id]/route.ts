@@ -96,6 +96,12 @@ export async function PATCH(
       name: body.name,
       slug: body.slug,
       description: body.description !== undefined ? body.description : undefined,
+      imageUrl:
+        body.imageUrl !== undefined
+          ? body.imageUrl
+          : body.image_url !== undefined
+          ? body.image_url
+          : undefined,
       isActive: body.isActive !== undefined ? body.isActive : body.is_active,
     });
 

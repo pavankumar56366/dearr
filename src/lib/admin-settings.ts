@@ -108,7 +108,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   storeName: "Dearr",
   tagline: "3D Printed Collectibles & Custom Artifacts",
   supportEmail: "support@dearr.in",
-  supportPhone: "+91 98201 54321",
+  supportPhone: "+91 93912 63354",
   businessAddress: "Studio 104, Maker Hub, MIDC Industrial Area",
   city: "Mumbai",
   state: "Maharashtra",

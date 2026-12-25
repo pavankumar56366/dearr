@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
+import Image from "next/image";
+import { isUploadPath } from "@/lib/product-image";
 import {
   AdminCategory,
   CategoryMetrics,
@@ -453,8 +455,19 @@ export function AdminCategoriesList() {
                           {/* Category Name & Description */}
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-3">
-                              <span className="w-9 h-9 rounded-xl bg-neutral-100 border border-neutral-200/60 flex items-center justify-center text-lg shrink-0 select-none">
-                                {cat.icon || "📁"}
+                              <span className="relative w-9 h-9 rounded-xl bg-neutral-100 border border-neutral-200/60 flex items-center justify-center text-lg shrink-0 select-none overflow-hidden">
+                                {cat.imageUrl ? (
+                                  <Image
+                                    src={cat.imageUrl}
+                                    alt={cat.name}
+                                    fill
+                                    unoptimized={isUploadPath(cat.imageUrl)}
+                                    sizes="36px"
+                                    className="object-cover"
+                                  />
+                                ) : (
+                                  cat.icon || "📁"
+                                )}
                               </span>
                               <div className="min-w-0">
                                 <span className="font-bold text-neutral-900 block truncate">
@@ -597,8 +610,19 @@ export function AdminCategoriesList() {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-10 h-10 rounded-xl bg-neutral-100 border border-neutral-200/60 flex items-center justify-center text-lg shrink-0">
-                            {cat.icon || "📁"}
+                          <span className="relative w-10 h-10 rounded-xl bg-neutral-100 border border-neutral-200/60 flex items-center justify-center text-lg shrink-0 overflow-hidden">
+                            {cat.imageUrl ? (
+                              <Image
+                                src={cat.imageUrl}
+                                alt={cat.name}
+                                fill
+                                unoptimized={isUploadPath(cat.imageUrl)}
+                                sizes="40px"
+                                className="object-cover"
+                              />
+                            ) : (
+                              cat.icon || "📁"
+                            )}
                           </span>
                           <div className="min-w-0">
                             <h3 className="font-bold text-sm text-neutral-900 truncate">

@@ -535,7 +535,7 @@ export function AdminSettingsPage() {
                     ? "border-rose-400 bg-rose-50/20 focus:ring-rose-200"
                     : "border-neutral-200 bg-canvas focus:ring-primary/40 focus:border-primary"
                 }`}
-                placeholder="+91 98201 54321"
+                placeholder="+91 93912 63354"
               />
               {touched.supportPhone && errors.supportPhone && (
                 <p id="supportPhone-error" role="alert" className="text-[11px] text-rose-600 font-medium">

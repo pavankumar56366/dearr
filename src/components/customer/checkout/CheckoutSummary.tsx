@@ -1,12 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import type { CartItem } from "@/context/CartContext";
 import type { DeliveryAddressFormValues } from "@/lib/checkout-validation";
 import { SecureLockIcon, ShieldCheckIcon, TruckIcon } from "@/components/customer/Icons";
 import { normalizeImageUrl, isUploadPath } from "@/lib/product-image";
+import CodContactModal from "./CodContactModal";
 
 interface CheckoutSummaryProps {
   items: CartItem[];
@@ -49,6 +50,7 @@ export default function CheckoutSummary({
   isBuyNow = false,
   backToProductSlug,
 }: CheckoutSummaryProps) {
+  const [showCodContact, setShowCodContact] = useState(false);
   const isSubmitDisabled = !isAddressValid || totalCount === 0 || hasUnavailableItems || isProcessing;
   const effectiveShipping = shippingFee !== undefined ? shippingFee : 0;
   const effectiveDiscount = discount !== undefined ? Math.max(0, discount) : 0;
@@ -286,6 +288,15 @@ export default function CheckoutSummary({
             Please fill and confirm your delivery details in Step 1 to enable payment.
           </p>
         )}
+
+        {/* Offline Cash on Delivery Contact Option (does not alter online checkout flow) */}
+        <button
+          type="button"
+          onClick={() => setShowCodContact(true)}
+          className="w-full h-11 mt-1 flex items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-surface hover:bg-neutral-50 text-neutral-900 font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
+        >
+          <span>Want Cash on Delivery?</span>
+        </button>
       </div>
 
       {/* Security note */}
@@ -293,6 +304,13 @@ export default function CheckoutSummary({
         <ShieldCheckIcon size={14} className="text-emerald-600" />
         <span>256-Bit SSL Encrypted & Protected</span>
       </div>
+
+      <CodContactModal
+        isOpen={showCodContact}
+        onClose={() => setShowCodContact(false)}
+        totalAmount={effectiveTotal}
+        itemNames={items.map((item) => item.name)}
+      />
     </aside>
   );
 }
