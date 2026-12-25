@@ -98,6 +98,7 @@ export {
 
 export {
   CategoryValidationError,
+  classifyCategoryDbError,
   generateCategorySlug,
   validateCategorySlug,
   findCategoryById,
@@ -108,6 +109,7 @@ export {
   recordCategoryView,
   getPopularCategories,
   type Category,
+  type ClassifiedCategoryDbError,
   type CreateCategoryInput,
   type UpdateCategoryInput,
   type CategoryListFilters,
