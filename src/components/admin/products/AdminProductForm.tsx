@@ -47,6 +47,22 @@ interface FormErrors {
   images?: string;
 }
 
+interface SaveErrorDetailItem {
+  field?: string;
+  reason: string;
+  fix: string;
+}
+
+interface SaveErrorReport {
+  stage: "validation" | "image_upload" | "api_save" | "network";
+  summary: string;
+  httpStatus?: number;
+  endpoint?: string;
+  serverCode?: string;
+  occurredAt: string;
+  items: SaveErrorDetailItem[];
+}
+
 const COMMON_FILAMENTS = [
   "Eco-Friendly PLA Bioplastic",
   "Silk Metallic PLA Bioplastic",
@@ -284,9 +300,57 @@ export function AdminProductForm({
   const [showDiscardModal, setShowDiscardModal] = useState(false);
   const [savedProduct, setSavedProduct] = useState<SampleProduct | null>(null);
 
-  // QA Error Simulation State
-  const [simulateSaveError, setSimulateSaveError] = useState(false);
+  // Save Error Diagnostics State
   const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
+  const [lastErrorReport, setLastErrorReport] = useState<SaveErrorReport | null>(null);
+  const [showErrorModal, setShowErrorModal] = useState(false);
+  const [errorCopied, setErrorCopied] = useState(false);
+
+  // Close error diagnostics modal on Escape key
+  useEffect(() => {
+    if (!showErrorModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowErrorModal(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showErrorModal]);
+
+  const fieldFixHint = (field: string): string => {
+    switch (field) {
+      case "title":
+        return "Enter a clear product title between 2 and 255 characters in Section 1.";
+      case "slug":
+        return "Use only lowercase letters, numbers, and hyphens (unique across products).";
+      case "description":
+        return "Write a short description of the product in Section 1.";
+      case "price":
+        return "Enter a valid selling price of 0 or greater in Section 2.";
+      case "compareAtPrice":
+        return "Leave Compare-at Price blank, or set it higher than the selling price.";
+      case "stockQuantity":
+        return "Enter a whole number 0 or greater for stock quantity.";
+      case "category":
+        return "Select an active catalog category from the Category dropdown.";
+      case "sku":
+        return "Give every product variant a unique non-empty SKU code.";
+      default:
+        return "Review the highlighted section and correct the value before saving again.";
+    }
+  };
+
+  const explainStatusFix = (status: number, serverHint?: string): string => {
+    if (serverHint) return serverHint;
+    if (status === 400) return "One or more fields failed server validation. Check the message above and verify category, price, slug, and images.";
+    if (status === 401) return "Your admin session expired. Sign in again at /admin/login and retry.";
+    if (status === 403) return "Your account does not have administrator permission to save products.";
+    if (status === 409) return "A product with the same URL slug or SKU already exists. Change the slug or SKU to make it unique.";
+    if (status === 413) return "The uploaded image or payload is too large. Compress images under 5 MB each.";
+    if (status === 503) return "The database could not be reached. Confirm local MySQL is running and try again.";
+    return "Check the dev server terminal logs for details, then try saving again.";
+  };
 
   // Helper to slugify titles safely
   const slugify = (text: string) => {
@@ -642,22 +706,144 @@ export function AdminProductForm({
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setSaveErrorMessage(null);
+    setLastErrorReport(null);
 
     if (!validateAll()) {
+      // Collect every validation issue into the diagnostic report so the admin sees exactly why save stopped.
+      const collected: SaveErrorDetailItem[] = [];
+      const addCheck = (field: string, msg?: string) => {
+        if (msg) collected.push({ field, reason: msg, fix: fieldFixHint(field) });
+      };
+      addCheck(
+        "title",
+        !title.trim()
+          ? "Product title is required."
+          : title.trim().length < 3
+          ? "Title must be at least 3 characters."
+          : undefined
+      );
+      addCheck("slug", !slug.trim() ? "URL slug is required." : undefined);
+      addCheck(
+        "description",
+        !description.trim()
+          ? "Product description is required."
+          : description.trim().length < 10
+          ? "Description should be at least 10 characters."
+          : undefined
+      );
+      const pVal = parseFloat(price);
+      addCheck(
+        "price",
+        !price.trim()
+          ? "Selling price is required."
+          : isNaN(pVal) || pVal <= 0
+          ? "Price must be a positive number greater than 0."
+          : undefined
+      );
+      if (compareAtPrice.trim() !== "") {
+        const cVal = parseFloat(compareAtPrice);
+        if (isNaN(cVal) || cVal < 0) addCheck("compareAtPrice", "Compare-at price cannot be negative.");
+        else if (!isNaN(pVal) && cVal <= pVal) addCheck("compareAtPrice", "Compare-at price must be higher than selling price to offer a discount.");
+      }
+      const sVal = parseInt(stockQuantity, 10);
+      addCheck("stockQuantity", stockQuantity.trim() === "" || isNaN(sVal) || sVal < 0 ? "Stock quantity must be 0 or greater." : undefined);
+      addCheck("category", !category ? "Please select a catalog category." : undefined);
+      if (hasColors) {
+        if (colors.length === 0) {
+          collected.push({
+            field: "colors",
+            reason: "At least one color variant is required when multiple colors are enabled.",
+            fix: "Add a color in the Color Variants section or turn off multiple colors.",
+          });
+        }
+        const seenColorNames = new Set<string>();
+        for (const c of colors) {
+          if (!c.name.trim()) {
+            collected.push({
+              field: "colors.name",
+              reason: "All color variants must have a name.",
+              fix: "Enter a name for every color variant row.",
+            });
+          } else {
+            const lower = c.name.trim().toLowerCase();
+            if (seenColorNames.has(lower)) {
+              collected.push({
+                field: "colors.name",
+                reason: `Duplicate color name "${c.name.trim()}". Color names must be unique.`,
+                fix: "Rename duplicate colors so every color option has a unique name.",
+              });
+            }
+            seenColorNames.add(lower);
+          }
+          if (!/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(c.hex)) {
+            collected.push({
+              field: "colors.hex",
+              reason: `Invalid hex code "${c.hex}" for color "${c.name || "Unnamed"}".`,
+              fix: "Pick a valid color swatch or enter a 3/6-digit hex code like #9EC589.",
+            });
+          }
+          if (typeof c.stock !== "number" || isNaN(c.stock) || c.stock < 0) {
+            collected.push({
+              field: "colors.stock",
+              reason: `Color "${c.name || "Unnamed"}" must have stock quantity of 0 or greater.`,
+              fix: "Set a whole number 0 or higher for each color's stock.",
+            });
+          }
+        }
+      }
+      if (variants.length > 0) {
+        const seenSkus = new Set<string>();
+        const seenCombos = new Set<string>();
+        for (const v of variants) {
+          if (!v.name.trim()) {
+            collected.push({ field: "variant.name", reason: "All product variants must have a name.", fix: "Fill in a name for every variant row." });
+          }
+          if (!v.sku.trim()) {
+            collected.push({ field: "variant.sku", reason: `Variant "${v.name || "Unnamed"}" is missing an SKU.`, fix: "Enter a unique SKU for every variant row." });
+          } else {
+            const skuKey = v.sku.trim().toUpperCase();
+            if (seenSkus.has(skuKey)) {
+              collected.push({ field: "variant.sku", reason: `Duplicate variant SKU "${skuKey}". All variant SKUs must be unique.`, fix: "Change duplicate variant SKUs so every row is unique." });
+            }
+            seenSkus.add(skuKey);
+          }
+          if (v.price !== undefined && v.price !== null) {
+            const vp = Number(v.price);
+            if (isNaN(vp) || vp < 0) {
+              collected.push({ field: "variant.price", reason: `Variant "${v.name || "Unnamed"}" has an invalid price. Price cannot be negative.`, fix: "Enter a non-negative price or leave blank to use base price." });
+            }
+          }
+          if (typeof v.stockQuantity !== "number" || isNaN(v.stockQuantity) || v.stockQuantity < 0) {
+            collected.push({ field: "variant.stock", reason: `Variant "${v.name || "Unnamed"}" must have a stock quantity of 0 or greater.`, fix: "Set a whole number 0 or higher for this variant's stock." });
+          }
+          if (v.colorId || v.sizeName) {
+            const comboKey = `${v.colorId || "none"}::${(v.sizeName || "").trim().toLowerCase()}`;
+            if (seenCombos.has(comboKey)) {
+              collected.push({ field: "variant.combination", reason: `Duplicate variant combination "${v.name}". Each color and size combination must be unique.`, fix: "Change or remove the duplicate color/size variant row." });
+            }
+            seenCombos.add(comboKey);
+          }
+        }
+      }
+      const summary =
+        collected.length > 0
+          ? `Cannot save product: ${collected.length} field${collected.length === 1 ? "" : "s"} need attention (${collected[0].reason})`
+          : "Cannot save product due to validation errors. Click View Error Details to inspect.";
+      setSaveErrorMessage(summary);
+      setLastErrorReport({
+        stage: "validation",
+        summary,
+        occurredAt: new Date().toLocaleTimeString("en-IN"),
+        items:
+          collected.length > 0
+            ? collected
+            : [{ reason: "One or more form fields failed validation.", fix: "Review Sections 1–5 for red inline error messages." }],
+      });
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 
     setIsSubmitting(true);
-
-    // Check QA Error simulation path
-    if (simulateSaveError) {
-      setIsSubmitting(false);
-      setSaveErrorMessage(
-        "Simulated save error (QA verification toggle active)."
-      );
-      return;
-    }
 
     try {
       // Helper to upload single ProductImageItem
@@ -676,16 +862,46 @@ export function AdminProductForm({
 
           if (!uploadRes.ok) {
             const uploadErr = await uploadRes.json().catch(() => null);
-            throw new Error(
-              uploadErr?.error || `Failed to upload image "${img.name || fallbackName}"`
-            );
+            const reason =
+              uploadErr?.error || `Failed to upload image "${img.name || fallbackName}" (HTTP ${uploadRes.status})`;
+            setLastErrorReport({
+              stage: "image_upload",
+              summary: reason,
+              httpStatus: uploadRes.status,
+              endpoint: "POST /api/admin/products/images",
+              occurredAt: new Date().toLocaleTimeString("en-IN"),
+              items: [
+                {
+                  field: `image (${img.name || fallbackName})`,
+                  reason,
+                  fix: explainStatusFix(uploadRes.status, "Use a JPEG, PNG, or WebP image file under 5 MB."),
+                },
+              ],
+            });
+            throw new Error(reason);
           }
 
-          const uploadData = await uploadRes.json();
-          if (uploadData.ok && uploadData.image?.url) {
+          const uploadData = await uploadRes.json().catch(() => null);
+          if (uploadData?.ok && uploadData.image?.url) {
             return uploadData.image.url;
           }
-          throw new Error(`Failed to upload image "${img.name || fallbackName}"`);
+          const reason =
+            uploadData?.error || `Failed to upload image "${img.name || fallbackName}" (invalid server response)`;
+          setLastErrorReport({
+            stage: "image_upload",
+            summary: reason,
+            httpStatus: uploadRes.status,
+            endpoint: "POST /api/admin/products/images",
+            occurredAt: new Date().toLocaleTimeString("en-IN"),
+            items: [
+              {
+                field: `image (${img.name || fallbackName})`,
+                reason,
+                fix: "Try re-selecting the image as a JPEG, PNG, or WebP file under 5 MB.",
+              },
+            ],
+          });
+          throw new Error(reason);
         }
         return img.url;
       };
@@ -876,6 +1092,10 @@ export function AdminProductForm({
       const resData = await res.json().catch(() => null);
 
       if (!res.ok || !resData?.ok) {
+        const endpointLabel =
+          isEdit && initialProduct
+            ? `PATCH /api/admin/products/${initialProduct.id}`
+            : "POST /api/admin/products";
         const errorMsg =
           resData?.error ||
           (res.status === 401
@@ -884,8 +1104,23 @@ export function AdminProductForm({
             ? "Access denied. Founder administrator privileges required."
             : res.status === 409
             ? "A product with this URL slug or SKU already exists. Please customize the slug."
-            : "Failed to save product to database. Please check required fields and try again.");
+            : `Failed to save product to database (HTTP ${res.status}).`);
         setSaveErrorMessage(errorMsg);
+        setLastErrorReport({
+          stage: "api_save",
+          summary: errorMsg,
+          httpStatus: res.status,
+          endpoint: endpointLabel,
+          serverCode: resData?.code || undefined,
+          occurredAt: new Date().toLocaleTimeString("en-IN"),
+          items: [
+            {
+              field: resData?.code || "API Response",
+              reason: errorMsg,
+              fix: explainStatusFix(res.status, resData?.hint),
+            },
+          ],
+        });
         window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
@@ -947,6 +1182,22 @@ export function AdminProductForm({
       console.warn("[AdminProductForm Save Error]", err);
       const msg = err instanceof Error ? err.message : "Failed to persist product. Please try again.";
       setSaveErrorMessage(msg);
+      setLastErrorReport((prev) =>
+        prev
+          ? prev
+          : {
+              stage: "network",
+              summary: msg,
+              occurredAt: new Date().toLocaleTimeString("en-IN"),
+              items: [
+                {
+                  field: "Request",
+                  reason: msg,
+                  fix: "Check your connection and verify the server is running, then click Try Again.",
+                },
+              ],
+            }
+      );
       window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setIsSubmitting(false);
@@ -973,6 +1224,10 @@ export function AdminProductForm({
     setDispatchTimelineText("");
     setErrors({});
     setTouched({});
+    setSaveErrorMessage(null);
+    setLastErrorReport(null);
+    setShowErrorModal(false);
+    setErrorCopied(false);
     setSavedProduct(null);
   };
 
@@ -1091,26 +1346,37 @@ export function AdminProductForm({
         </div>
       </div>
 
-      {/* Simulated Save Error Alert (Section 17 requirement) */}
+      {/* Save Error Alert Banner with View Error Details action */}
       {saveErrorMessage && (
         <div
           role="alert"
           className="p-4 rounded-2xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in duration-150"
         >
-          <div className="flex items-center gap-2.5 text-xs text-red-800 font-medium">
-            <AlertCircleIcon size={18} className="text-red-600 shrink-0" />
-            <span>{saveErrorMessage}</span>
+          <div className="flex items-start gap-2.5 text-xs text-red-900 font-medium min-w-0">
+            <AlertCircleIcon size={18} className="text-red-600 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="font-bold block">Save Failed</span>
+              <span className="break-words">{saveErrorMessage}</span>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSimulateSaveError(false);
-              handleSubmit();
-            }}
-            className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
-          >
-            Try Again
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {lastErrorReport && (
+              <button
+                type="button"
+                onClick={() => setShowErrorModal(true)}
+                className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg border border-red-300 bg-white hover:bg-red-100/60 text-red-800 text-xs font-bold transition-colors cursor-pointer"
+              >
+                View Error Details
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSubmit()}
+              className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              Try Again
+            </button>
+          </div>
         </div>
       )}
 
@@ -1904,24 +2170,157 @@ export function AdminProductForm({
             />
           </div>
 
-          {/* QA Options: Error Simulation Toggle (Section 17) */}
-          <div className="p-3.5 rounded-xl bg-neutral-100/70 border border-neutral-200 flex items-center justify-between text-xs text-neutral-600">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-neutral-700">Demo QA Testing:</span>
-              <span className="text-neutral-500 text-[11px]">
-                Test error resilience without data loss
+          {/* Save Error Diagnostics Strip (replaces removed QA Simulate Error toggle) */}
+          <div
+            className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+              lastErrorReport
+                ? "bg-red-50/70 border-red-200 text-red-900"
+                : "bg-neutral-100/70 border-neutral-200 text-neutral-600"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircleIcon
+                size={16}
+                className={lastErrorReport ? "text-red-600 shrink-0" : "text-neutral-400 shrink-0"}
+              />
+              <span className="truncate">
+                {lastErrorReport ? (
+                  <>
+                    <strong className="font-bold">Last save failed:</strong> {lastErrorReport.summary}
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-semibold text-neutral-700">Error Diagnostics:</strong>{" "}
+                    No save errors recorded yet
+                  </>
+                )}
               </span>
             </div>
-            <label className="inline-flex items-center gap-2 cursor-pointer font-medium select-none">
-              <input
-                type="checkbox"
-                checked={simulateSaveError}
-                onChange={(e) => setSimulateSaveError(e.target.checked)}
-                className="rounded border-neutral-300 text-primary focus:ring-primary h-4 w-4"
-              />
-              <span>Simulate save error</span>
-            </label>
+            <button
+              type="button"
+              disabled={!lastErrorReport}
+              onClick={() => setShowErrorModal(true)}
+              className={`inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-xs font-bold transition-colors shrink-0 ${
+                lastErrorReport
+                  ? "bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+                  : "bg-white border border-neutral-200 text-neutral-400 cursor-not-allowed"
+              }`}
+            >
+              View Error Details
+            </button>
           </div>
+
+          {/* Error Details Modal */}
+          {showErrorModal && lastErrorReport && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="product-error-modal-title"
+              className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-neutral-900/50 backdrop-blur-xs"
+              onClick={() => setShowErrorModal(false)}
+            >
+              <div
+                className="w-full max-w-lg max-h-[85vh] overflow-y-auto bg-surface rounded-2xl border border-neutral-200 shadow-2xl p-5 sm:p-6 space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-neutral-100 pb-3">
+                  <div>
+                    <h3
+                      id="product-error-modal-title"
+                      className="text-base font-bold text-neutral-900 flex items-center gap-2"
+                    >
+                      <AlertCircleIcon size={18} className="text-red-600 shrink-0" />
+                      <span>Why Product Save Failed</span>
+                    </h3>
+                    <p className="text-[11px] text-neutral-500 mt-0.5">
+                      Stage:{" "}
+                      <span className="font-semibold uppercase">
+                        {lastErrorReport.stage.replace("_", " ")}
+                      </span>
+                      {lastErrorReport.httpStatus ? ` · HTTP ${lastErrorReport.httpStatus}` : ""}
+                      {lastErrorReport.serverCode ? ` · ${lastErrorReport.serverCode}` : ""}
+                      {` · ${lastErrorReport.occurredAt}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowErrorModal(false)}
+                    aria-label="Close error details"
+                    className="px-2.5 py-1 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-xs font-bold text-neutral-700 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                {lastErrorReport.endpoint && (
+                  <div className="rounded-lg bg-neutral-100 px-3 py-2 text-[11px] font-mono text-neutral-700 break-all">
+                    {lastErrorReport.endpoint}
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  {lastErrorReport.items.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-red-200 bg-red-50/50 p-3.5 space-y-1 text-xs"
+                    >
+                      {item.field && (
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-red-700">
+                          {item.field}
+                        </p>
+                      )}
+                      <p className="font-semibold text-neutral-900 break-words">
+                        {item.reason}
+                      </p>
+                      <p className="text-neutral-600 leading-relaxed">
+                        <strong className="text-neutral-800">How to fix:</strong> {item.fix}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-neutral-100">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const text = [
+                        `Stage: ${lastErrorReport.stage}`,
+                        lastErrorReport.httpStatus ? `HTTP: ${lastErrorReport.httpStatus}` : "",
+                        lastErrorReport.endpoint ? `Endpoint: ${lastErrorReport.endpoint}` : "",
+                        lastErrorReport.serverCode ? `Code: ${lastErrorReport.serverCode}` : "",
+                        `Time: ${lastErrorReport.occurredAt}`,
+                        ...lastErrorReport.items.map(
+                          (it) => `- ${it.field ? `[${it.field}] ` : ""}${it.reason} | Fix: ${it.fix}`
+                        ),
+                      ]
+                        .filter(Boolean)
+                        .join("\n");
+                      try {
+                        await navigator.clipboard.writeText(text);
+                        setErrorCopied(true);
+                        setTimeout(() => setErrorCopied(false), 2000);
+                      } catch {
+                        // Clipboard unavailable
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 cursor-pointer"
+                  >
+                    {errorCopied ? "Copied!" : "Copy Details"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowErrorModal(false);
+                      handleSubmit();
+                    }}
+                    className="px-4 py-2 rounded-lg bg-primary hover:bg-[#91BC7A] text-neutral-900 text-xs font-bold cursor-pointer"
+                  >
+                    Try Saving Again
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Bottom Action Strip */}
           <div className="flex items-center justify-between pt-4 border-t border-neutral-200/80">
