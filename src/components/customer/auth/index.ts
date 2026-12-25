@@ -1,6 +1,7 @@
 export * from "./LoginForm";
 export * from "./PasswordField";
 export * from "./LoginView";
+export * from "./WelcomeGate";
 export {
   LockIcon,
   EyeIcon,

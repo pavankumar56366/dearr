@@ -151,12 +151,14 @@ export default async function HomePage() {
             <CategoryRail count={tiles.length}>
               {tiles.map((cat) => {
                 const photo = categoryPhotos[cat.slug];
-                const image = photo
-                  ? "/uploads/products/" + photo
-                  : getProductPrimaryImage(
-                      products.find((p) => p.categoryId === cat.id),
-                      "",
-                    );
+                const image =
+                  cat.imageUrl ||
+                  (photo
+                    ? "/uploads/products/" + photo
+                    : getProductPrimaryImage(
+                        products.find((p) => p.categoryId === cat.id),
+                        "",
+                      ));
                 return (
                   <Link
                     key={cat.id}

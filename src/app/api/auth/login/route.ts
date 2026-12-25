@@ -4,6 +4,7 @@ import {
   findProfileWithPasswordByEmail,
   comparePassword,
   createSessionToken,
+  resolveSessionTtl,
   setSessionCookie,
   attachSessionCookie,
   checkRateLimit,
@@ -49,6 +50,14 @@ export async function POST(request: Request) {
     const payload = body as Record<string, unknown>;
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
     const password = payload.password;
+
+    if (payload.rememberMe !== undefined && typeof payload.rememberMe !== "boolean") {
+      return NextResponse.json(
+        { ok: false, error: "Invalid rememberMe option" },
+        { status: 400 }
+      );
+    }
+    const rememberMe = payload.rememberMe;
 
     if (!email || email.length > 255) {
       return NextResponse.json(
@@ -216,9 +225,10 @@ export async function POST(request: Request) {
     }
     await clearRateLimit(keysToClear);
 
-    // Create session token and set HTTP-only cookie
-    const token = await createSessionToken(userWithPassword);
-    await setSessionCookie(token);
+    // Create session token and set HTTP-only cookie with server-controlled TTL
+    const { expiresIn, maxAgeSeconds } = resolveSessionTtl(rememberMe);
+    const token = await createSessionToken(userWithPassword, expiresIn);
+    await setSessionCookie(token, maxAgeSeconds);
 
     logSecurityEvent({
       event: "login_succeeded",
@@ -227,7 +237,10 @@ export async function POST(request: Request) {
       ip: clientIp,
       userId: userWithPassword.id,
       statusCode: 200,
-      metadata: { isAdmin: userWithPassword.role === "admin" },
+      metadata: {
+        isAdmin: userWithPassword.role === "admin",
+        rememberMe: rememberMe === true,
+      },
     });
 
     // Return sanitized profile with private anti-caching headers
@@ -246,7 +259,7 @@ export async function POST(request: Request) {
       { status: 200 }
     );
 
-    attachSessionCookie(response, token);
+    attachSessionCookie(response, token, maxAgeSeconds);
     return response;
   } catch (err: unknown) {
     if (err instanceof AuthError) {

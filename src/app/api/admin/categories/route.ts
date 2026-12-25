@@ -90,6 +90,7 @@ export async function POST(request: Request) {
       name: body.name,
       slug: body.slug,
       description: body.description,
+      imageUrl: body.imageUrl !== undefined ? body.imageUrl : body.image_url,
       isActive: body.isActive !== undefined ? body.isActive : body.is_active,
     });
 

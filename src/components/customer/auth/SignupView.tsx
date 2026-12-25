@@ -6,43 +6,41 @@ import { useAuth } from "@/context/AuthContext";
 import { AuthShell } from "./AuthShell";
 import { SignupForm } from "./SignupForm";
 
-export function SignupView() {
+interface SignupViewProps {
+  initialRedirect?: string | null;
+}
+
+export function SignupView({ initialRedirect = null }: SignupViewProps) {
   const router = useRouter();
   const { isLoggedIn, isLoading } = useAuth();
 
+  const safeRedirect =
+    initialRedirect &&
+    initialRedirect.startsWith("/") &&
+    !initialRedirect.startsWith("//") &&
+    !initialRedirect.startsWith("/\\")
+      ? initialRedirect
+      : null;
+
   React.useEffect(() => {
     if (!isLoading && isLoggedIn) {
-      const redirectParam =
-        typeof window !== "undefined"
-          ? new URLSearchParams(window.location.search).get("redirect")
-          : null;
-      const destination =
-        redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
-          ? redirectParam
-          : "/account";
-      router.replace(destination);
+      router.replace(safeRedirect || "/account");
     }
-  }, [isLoading, isLoggedIn, router]);
+  }, [isLoading, isLoggedIn, router, safeRedirect]);
+
+  const backHref = safeRedirect
+    ? `/login?redirect=${encodeURIComponent(safeRedirect)}`
+    : "/login";
 
   return (
     <AuthShell
-      title="Create Account"
-      subtitle="Join Dearr to order custom 3D prints, build your wishlist, and track orders"
-      topAction={{
-        text: "Already a member?",
-        linkText: "Log In",
-        href: "/login",
-      }}
-      heroBadge="Custom 3D Fabrication • Fast Delivery"
-      heroHeading={
-        <>
-          Print Your Vision. <br />
-          <span className="text-secondary">We Deliver.</span>
-        </>
-      }
-      heroText="Create an account to save custom filaments, track precision print queues in real-time, and store domestic delivery addresses."
+      title="Create your Account"
+      subtitle="Join Dearr to order custom 3D prints, save your wishlist, and track deliveries"
+      backHref={backHref}
+      backLabel="Back to sign-in options"
+      maxWidthClass="max-w-[480px]"
     >
-      <SignupForm />
+      <SignupForm redirectParam={safeRedirect} />
     </AuthShell>
   );
 }

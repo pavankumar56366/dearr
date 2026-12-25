@@ -25,9 +25,12 @@ export {
 export {
   SESSION_COOKIE_NAME,
   SESSION_EXPIRY_SECONDS,
+  SESSION_SHORT_EXPIRY_SECONDS,
+  SESSION_REMEMBER_EXPIRY_SECONDS,
   AuthError,
   hashPassword,
   comparePassword,
+  resolveSessionTtl,
   createSessionToken,
   verifySessionToken,
   getSessionCookieOptions,

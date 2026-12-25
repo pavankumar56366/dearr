@@ -11,6 +11,7 @@ import {
   assertSafeOrigin,
   jsonPrivate,
 } from "@/lib/server";
+import { classifyProductDbError } from "@/lib/server/product-error";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -120,8 +121,15 @@ export async function PATCH(
   } catch (err: unknown) {
     if (err instanceof ProductValidationError) {
       return NextResponse.json(
-        { ok: false, error: err.message },
+        { ok: false, error: err.message, code: "VALIDATION_ERROR" },
         { status: err.statusCode }
+      );
+    }
+    const dbErr = classifyProductDbError(err);
+    if (dbErr) {
+      return NextResponse.json(
+        { ok: false, error: dbErr.error, code: dbErr.code, hint: dbErr.hint },
+        { status: dbErr.statusCode }
       );
     }
     return handleAuthError(err, "Failed to update product");

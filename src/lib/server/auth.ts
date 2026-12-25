@@ -6,7 +6,28 @@ import { NextResponse } from "next/server";
 import { findProfileById, type UserProfile } from "./profile";
 
 export const SESSION_COOKIE_NAME = "dearr_session";
-export const SESSION_EXPIRY_SECONDS = 7 * 24 * 60 * 60; // 7 days
+export const SESSION_EXPIRY_SECONDS = 7 * 24 * 60 * 60; // 7 days (default)
+export const SESSION_SHORT_EXPIRY_SECONDS = 24 * 60 * 60; // 24 hours (rememberMe: false)
+export const SESSION_REMEMBER_EXPIRY_SECONDS = 30 * 24 * 60 * 60; // 30 days (rememberMe: true)
+
+/**
+ * Resolves server-controlled session TTL from the optional rememberMe flag.
+ * - true  -> 30 days
+ * - false -> 24 hours
+ * - omitted -> 7 days (backwards-compatible default)
+ */
+export function resolveSessionTtl(rememberMe?: boolean): {
+  expiresIn: string;
+  maxAgeSeconds: number;
+} {
+  if (rememberMe === true) {
+    return { expiresIn: "30d", maxAgeSeconds: SESSION_REMEMBER_EXPIRY_SECONDS };
+  }
+  if (rememberMe === false) {
+    return { expiresIn: "24h", maxAgeSeconds: SESSION_SHORT_EXPIRY_SECONDS };
+  }
+  return { expiresIn: "7d", maxAgeSeconds: SESSION_EXPIRY_SECONDS };
+}
 
 export interface SessionPayload {
   sub: string;
@@ -128,22 +149,26 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
 /**
  * Returns the standard cookie options for the Dearr session cookie.
  */
-export function getSessionCookieOptions() {
+export function getSessionCookieOptions(maxAgeSeconds: number = SESSION_EXPIRY_SECONDS) {
   return {
     name: SESSION_COOKIE_NAME,
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax" as const,
     path: "/",
-    maxAge: SESSION_EXPIRY_SECONDS,
+    maxAge: maxAgeSeconds,
   };
 }
 
 /**
  * Attaches the secure HTTP-only dearr_session cookie to a NextResponse.
  */
-export function attachSessionCookie(response: NextResponse, token: string): NextResponse {
-  response.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
+export function attachSessionCookie(
+  response: NextResponse,
+  token: string,
+  maxAgeSeconds: number = SESSION_EXPIRY_SECONDS
+): NextResponse {
+  response.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(maxAgeSeconds));
   return response;
 }
 
@@ -163,10 +188,13 @@ export function attachClearSessionCookie(response: NextResponse): NextResponse {
  * Sets the secure HTTP-only dearr_session cookie on the current request context.
  * Gracefully handles standalone test runners where Next request scope is absent.
  */
-export async function setSessionCookie(token: string): Promise<void> {
+export async function setSessionCookie(
+  token: string,
+  maxAgeSeconds: number = SESSION_EXPIRY_SECONDS
+): Promise<void> {
   try {
     const cookieStore = await cookies();
-    cookieStore.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
+    cookieStore.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(maxAgeSeconds));
   } catch (err: any) {
     if (err?.message?.includes("request scope")) {
       return;
@@ -194,15 +222,19 @@ export async function clearSession(): Promise<void> {
  * Creates a signed session token for a user and sets the dearr_session cookie.
  * Returns the generated token string.
  */
-export async function createSession(user: {
-  id: string;
-  email: string;
-  fullName: string;
-  role: "customer" | "admin";
-  tokenVersion?: number;
-}): Promise<string> {
-  const token = await createSessionToken(user);
-  await setSessionCookie(token);
+export async function createSession(
+  user: {
+    id: string;
+    email: string;
+    fullName: string;
+    role: "customer" | "admin";
+    tokenVersion?: number;
+  },
+  rememberMe?: boolean
+): Promise<string> {
+  const { expiresIn, maxAgeSeconds } = resolveSessionTtl(rememberMe);
+  const token = await createSessionToken(user, expiresIn);
+  await setSessionCookie(token, maxAgeSeconds);
   return token;
 }
 

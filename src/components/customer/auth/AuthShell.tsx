@@ -3,202 +3,93 @@
 import React from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { ArrowLeftIcon } from "@/components/customer/Icons";
 
 interface AuthShellProps {
-  title: string;
-  subtitle: string;
-  heroBadge?: string;
-  heroHeading?: React.ReactNode;
-  heroText?: string;
-  topAction?: {
-    text: string;
-    linkText: string;
-    href: string;
-  };
+  title?: string;
+  subtitle?: string;
+  backHref?: string;
+  backLabel?: string;
+  centerHeading?: boolean;
+  maxWidthClass?: string;
   children: React.ReactNode;
 }
 
+/**
+ * AuthShell — Clean centered-card authentication layout in Dearr brand colors.
+ * Mobile: full-height clean cream/surface flow with generous touch spacing.
+ * Desktop: focused centered card over warm #F4F1E8 canvas with subtle brand wash.
+ */
 export function AuthShell({
   title,
   subtitle,
-  heroBadge = "Precision 3D Printing • Made for You",
-  heroHeading = (
-    <>
-      Print Your Vision. <br />
-      <span className="text-secondary">We Deliver.</span>
-    </>
-  ),
-  heroText = "Discover bespoke 3D-printed desk planters, personalized lithophanes, and precision articulated models crafted with care.",
-  topAction = {
-    text: "Already registered?",
-    linkText: "Log In",
-    href: "/login",
-  },
+  backHref = "/",
+  backLabel = "Go back",
+  centerHeading = false,
+  maxWidthClass = "max-w-[440px]",
   children,
 }: AuthShellProps) {
   return (
-    <div className="w-full flex-1 flex flex-col justify-center bg-[#F4F1E8]">
-      {/* ====================================================================
-          DESKTOP AUTH LAYOUT (>= 768px / md:)
-          Matching docs/design-references/login-desktop.jpg
-          ==================================================================== */}
-      <div className="hidden md:flex items-center justify-center min-h-screen py-8 px-4 sm:px-6 lg:px-8">
-        <div className="w-full max-w-4xl lg:max-w-5xl bg-surface rounded-[28px] lg:rounded-[32px] shadow-modal border border-neutral-200/80 p-5 lg:p-7 flex items-stretch gap-8 lg:gap-12">
-          {/* Left Hero / Showcase Panel */}
-          <div className="w-1/2 rounded-[22px] lg:rounded-[26px] bg-gradient-to-br from-[#1C1D21] via-[#2A2B32] to-[#141518] p-6 lg:p-8 text-white flex flex-col justify-between relative overflow-hidden shadow-inner">
-            {/* Atmospheric gradient light */}
-            <div
-              className="absolute -top-24 -left-24 w-72 h-72 rounded-full bg-primary/20 blur-3xl pointer-events-none"
-              aria-hidden="true"
-            />
-            <div
-              className="absolute -bottom-24 -right-24 w-72 h-72 rounded-full bg-secondary/15 blur-3xl pointer-events-none"
-              aria-hidden="true"
-            />
-
-            {/* Top Bar inside Left Visual */}
-            <div className="flex items-center justify-between relative z-10">
-              <span className="text-xs font-semibold tracking-wider uppercase text-neutral-300">
-                Dearr 3D Workshop
-              </span>
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-medium text-neutral-400">
-                  {topAction.text}
-                </span>
-                <Link
-                  href={topAction.href}
-                  className="px-4 py-1.5 rounded-full border border-white/30 hover:border-white text-xs font-semibold text-white hover:bg-white/10 transition-all active:scale-95"
-                >
-                  {topAction.linkText}
-                </Link>
-              </div>
-            </div>
-
-            {/* Center Showcase Content */}
-            <div className="my-auto py-8 relative z-10 space-y-4">
-              <div className="inline-block px-3 py-1 rounded-full bg-white/10 backdrop-blur-md text-[11px] font-semibold text-primary tracking-wide">
-                {heroBadge}
-              </div>
-              <h2 className="font-display text-3xl lg:text-4xl font-bold leading-tight text-white">
-                {heroHeading}
-              </h2>
-              <p className="text-sm text-neutral-300 leading-relaxed max-w-sm">
-                {heroText}
-              </p>
-            </div>
-
-            {/* Bottom Profile / Workshop Badge */}
-            <div className="flex items-center justify-between relative z-10 pt-4 border-t border-white/10">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-primary/30 border border-primary/50 flex items-center justify-center text-primary font-bold text-sm">
-                  D
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-white">Dearr Store</div>
-                  <div className="text-[11px] text-neutral-400">
-                    Bespoke 3D Printing &amp; Fabrication
-                  </div>
-                </div>
-              </div>
-
-              {/* Decorative Nav Arrows */}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  aria-label="Previous showcase"
-                  className="w-8 h-8 rounded-full border border-white/20 hover:border-white/60 flex items-center justify-center text-white/70 hover:text-white transition-colors"
-                >
-                  <span className="text-xs">←</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next showcase"
-                  className="w-8 h-8 rounded-full border border-white/20 hover:border-white/60 flex items-center justify-center text-white/70 hover:text-white transition-colors"
-                >
-                  <span className="text-xs">→</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Form Panel */}
-          <div className="w-1/2 flex flex-col justify-center py-4 px-2 lg:px-6">
-            <div className="flex items-center justify-between mb-6">
-              <Link href="/" aria-label="Dearr Home">
-                <Image
-                  src="/brand/dearr-logo.png"
-                  alt="Dearr - Love Collects. We Deliver."
-                  width={130}
-                  height={38}
-                  priority
-                  className="h-8 w-auto object-contain"
-                  style={{ width: "auto" }}
-                />
-              </Link>
-              <div className="text-[11px] font-semibold text-neutral-500 border border-neutral-200 rounded-full px-2.5 py-1">
-                🇮🇳 IN &bull; EN
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <h1 className="font-display text-2xl lg:text-3xl font-bold text-neutral-900 mb-1">
-                {title}
-              </h1>
-              <p className="text-sm text-neutral-500">
-                {subtitle}
-              </p>
-            </div>
-
-            {children}
-          </div>
-        </div>
+    <div className="relative w-full flex-1 flex flex-col items-center justify-center min-h-[100dvh] bg-[#F4F1E8] px-4 py-5 sm:px-6 sm:py-8 overflow-x-clip">
+      {/* Subtle Dearr brand ambient accents */}
+      <div
+        className="pointer-events-none fixed inset-0 overflow-hidden"
+        aria-hidden="true"
+      >
+        <div className="absolute -top-28 -left-24 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-primary/18 blur-3xl" />
+        <div className="absolute -bottom-28 -right-24 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-secondary/14 blur-3xl" />
       </div>
 
-      {/* ====================================================================
-          MOBILE AUTH LAYOUT (< 768px / < md:)
-          Matching docs/design-references/login-mobile.png
-          ==================================================================== */}
-      <div className="md:hidden flex flex-col w-full min-h-screen bg-[#F4F1E8]">
-        {/* Top Hero with Curved Edge */}
-        <div className="relative bg-gradient-to-br from-[#1C1D21] via-[#2A2B32] to-[#141518] text-white pt-8 pb-14 px-6 rounded-b-[36px] shadow-sm overflow-hidden">
-          {/* Subtle glow */}
-          <div
-            className="absolute -top-12 -right-12 w-48 h-48 rounded-full bg-primary/20 blur-2xl pointer-events-none"
-            aria-hidden="true"
-          />
+      <div className={`relative z-10 w-full ${maxWidthClass} animate-in fade-in slide-in-from-bottom-2 duration-300`}>
+        <div className="w-full bg-surface rounded-[28px] shadow-[0_12px_40px_rgba(32,33,36,0.08)] border border-neutral-200/80 px-5 py-5 sm:px-8 sm:py-7">
+          {/* Top bar: Back arrow, Dearr logo, locale pill */}
+          <div className="flex items-center justify-between gap-3 mb-5">
+            <Link
+              href={backHref}
+              aria-label={backLabel}
+              className="inline-flex items-center justify-center w-10 h-10 -ml-1.5 rounded-full text-neutral-900 bg-neutral-100/70 hover:bg-neutral-200/70 active:scale-95 transition-all focus-visible:outline-2 focus-visible:outline-primary shrink-0"
+            >
+              <ArrowLeftIcon size={18} />
+            </Link>
 
-          <div className="flex items-center justify-between mb-6 relative z-10">
-            <Link href="/" aria-label="Dearr Home">
+            <Link
+              href="/"
+              aria-label="Dearr Home"
+              className="focus-visible:outline-2 focus-visible:outline-primary rounded-lg"
+            >
               <Image
                 src="/brand/dearr-logo.png"
-                alt="Dearr Logo"
-                width={100}
-                height={30}
+                alt="Dearr - Love Collects. We Deliver."
+                width={118}
+                height={34}
                 priority
-                className="h-6 w-auto object-contain brightness-110"
+                className="h-7 w-auto object-contain"
                 style={{ width: "auto" }}
               />
             </Link>
-            <div className="text-[10px] font-semibold text-neutral-300 border border-white/20 rounded-full px-2.5 py-1">
-              🇮🇳 IN &bull; EN
+
+            <span className="text-[11px] font-semibold text-neutral-500 border border-neutral-200 rounded-full px-2.5 py-1 whitespace-nowrap shrink-0">
+              IN &bull; EN
+            </span>
+          </div>
+
+          {/* Optional Heading */}
+          {(title || subtitle) && (
+            <div className={`mb-5 ${centerHeading ? "text-center" : ""}`}>
+              {title && (
+                <h1 className="font-display text-[28px] sm:text-[32px] font-bold leading-tight text-neutral-900 text-balance">
+                  {title}
+                </h1>
+              )}
+              {subtitle && (
+                <p className="mt-1.5 text-sm text-neutral-500 leading-relaxed">
+                  {subtitle}
+                </p>
+              )}
             </div>
-          </div>
+          )}
 
-          <div className="relative z-10 space-y-1">
-            <h1 className="font-display text-2xl font-bold text-white">
-              {title}
-            </h1>
-            <p className="text-xs text-neutral-300">
-              {subtitle}
-            </p>
-          </div>
-        </div>
-
-        {/* Overlapping White Form Sheet */}
-        <div className="px-4 -mt-6 relative z-20 pb-8 sm:pb-12 max-w-lg mx-auto w-full">
-          <div className="bg-surface rounded-[24px] p-5 sm:p-6 shadow-modal border border-neutral-200/80">
-            {children}
-          </div>
+          {children}
         </div>
       </div>
     </div>

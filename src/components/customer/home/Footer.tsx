@@ -16,7 +16,7 @@ interface FooterProps {
 
 export default function Footer({
   supportEmail = "support@dearr.in",
-  supportPhone = "+91 98201 54321",
+  supportPhone = "+91 93912 63354",
 }: FooterProps = {}) {
   const cleanPhoneHref = supportPhone.replace(/[^+\d]/g, "");
   return (

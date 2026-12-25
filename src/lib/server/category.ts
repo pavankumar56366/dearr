@@ -12,6 +12,7 @@ export interface Category {
   name: string;
   slug: string;
   description: string | null;
+  imageUrl: string | null;
   isActive: boolean;
   productCount?: number;
   activeProductCount?: number;
@@ -24,6 +25,7 @@ export interface CreateCategoryInput {
   name: string;
   slug?: string;
   description?: string | null;
+  imageUrl?: string | null;
   isActive?: boolean;
 }
 
@@ -31,6 +33,7 @@ export interface UpdateCategoryInput {
   name?: string;
   slug?: string;
   description?: string | null;
+  imageUrl?: string | null;
   isActive?: boolean;
 }
 
@@ -93,6 +96,34 @@ export function validateCategorySlug(slug: string): void {
 // Row mapper
 // ---------------------------------------------------------------------------
 
+function validateCategoryImageUrl(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") {
+    throw new CategoryValidationError("Category image URL must be a string", 400);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 500) {
+    throw new CategoryValidationError("Category image URL cannot exceed 500 characters", 400);
+  }
+  if (trimmed.includes("..") || /[\r\n\0]/.test(trimmed)) {
+    throw new CategoryValidationError("Invalid category image path", 400);
+  }
+  const isSafeRelative =
+    trimmed.startsWith("/uploads/") ||
+    trimmed.startsWith("/images/") ||
+    trimmed.startsWith("/product-samples/") ||
+    trimmed.startsWith("/brand/");
+  const isSafeHttps = /^https:\/\/[^\s]+$/i.test(trimmed);
+  if (!isSafeRelative && !isSafeHttps) {
+    throw new CategoryValidationError(
+      "Category image must be an uploaded Dearr image path or a valid https:// URL",
+      400
+    );
+  }
+  return trimmed;
+}
+
 /**
  * Maps raw database row to a sanitized Category object.
  */
@@ -102,6 +133,7 @@ function toCategory(row: any): Category {
     name: row.name,
     slug: row.slug,
     description: row.description ?? null,
+    imageUrl: row.image_url ?? null,
     isActive: Boolean(row.is_active),
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
@@ -277,12 +309,13 @@ export async function createCategory(
     }
   }
 
+  const imageUrl = validateCategoryImageUrl(input.imageUrl);
   const isActive = input.isActive !== undefined ? Boolean(input.isActive) : true;
 
   // Insert
   await query<any>(
-    `INSERT INTO categories (id, name, slug, description, is_active) VALUES (?, ?, ?, ?, ?)`,
-    [id, name, slug, description, isActive ? 1 : 0]
+    `INSERT INTO categories (id, name, slug, description, image_url, is_active) VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, name, slug, description, imageUrl, isActive ? 1 : 0]
   );
 
   // Fetch and return the created category
@@ -356,6 +389,17 @@ export async function updateCategory(
       }
       fields.push("description = ?");
       values.push(desc.length > 0 ? desc : null);
+    }
+  }
+
+  // imageUrl update
+  if (input.imageUrl !== undefined) {
+    const validatedImageUrl = validateCategoryImageUrl(input.imageUrl);
+    if (validatedImageUrl === null) {
+      fields.push("image_url = NULL");
+    } else {
+      fields.push("image_url = ?");
+      values.push(validatedImageUrl);
     }
   }
 

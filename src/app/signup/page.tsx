@@ -10,10 +10,31 @@ export const metadata: Metadata = {
   },
 };
 
-export default function SignupPage() {
+interface SignupPageProps {
+  searchParams: Promise<{
+    redirect?: string | string[];
+  }>;
+}
+
+export default async function SignupPage({ searchParams }: SignupPageProps) {
+  const params = await searchParams;
+  const rawRedirect =
+    typeof params.redirect === "string"
+      ? params.redirect
+      : Array.isArray(params.redirect) && typeof params.redirect[0] === "string"
+        ? params.redirect[0]
+        : null;
+  const safeRedirect =
+    rawRedirect &&
+    rawRedirect.startsWith("/") &&
+    !rawRedirect.startsWith("//") &&
+    !rawRedirect.startsWith("/\\")
+      ? rawRedirect
+      : null;
+
   return (
-    <main className="w-full min-h-screen flex flex-col items-center justify-center bg-[#F4F1E8]">
-      <SignupView />
+    <main className="w-full min-h-[100dvh] flex flex-col bg-[#F4F1E8]">
+      <SignupView initialRedirect={safeRedirect} />
     </main>
   );
 }

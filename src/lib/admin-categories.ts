@@ -5,6 +5,7 @@ export interface AdminCategory {
   name: string;
   slug: string;
   description: string;
+  imageUrl?: string | null;
   icon?: string;
   isActive: boolean;
   productCount?: number;

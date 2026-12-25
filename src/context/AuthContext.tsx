@@ -23,13 +23,15 @@ interface AuthContextType {
   isLoading: boolean;
   login: (
     email: string,
-    password: string
+    password: string,
+    rememberMe?: boolean
   ) => Promise<{ ok: boolean; error?: string; user?: CustomerUser }>;
   signup: (formData: {
     name: string;
     email: string;
     password: string;
     phone?: string;
+    rememberMe?: boolean;
   }) => Promise<{ ok: boolean; error?: string; user?: CustomerUser }>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -75,14 +77,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = async (
     email: string,
-    password: string
+    password: string,
+    rememberMe?: boolean
   ): Promise<{ ok: boolean; error?: string; user?: CustomerUser }> => {
     try {
+      const payload =
+        typeof rememberMe === "boolean"
+          ? { email, password, rememberMe }
+          : { email, password };
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (res.ok && data.ok && data.user) {
@@ -103,6 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     email: string;
     password: string;
     phone?: string;
+    rememberMe?: boolean;
   }): Promise<{ ok: boolean; error?: string; user?: CustomerUser }> => {
     try {
       const res = await fetch("/api/auth/signup", {

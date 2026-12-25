@@ -60,10 +60,10 @@ export function PasswordField({
           autoComplete={autoComplete}
           aria-invalid={!!error}
           aria-describedby={error ? `${id}-error` : undefined}
-          className={`w-full h-12 pl-10 pr-11 rounded-input bg-surface text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
+          className={`w-full h-12 pl-10 pr-12 rounded-xl text-neutral-900 text-sm placeholder:text-neutral-400 border transition-all outline-none ${
             error
-              ? "border-error focus:ring-2 focus:ring-error/20"
-              : "border-neutral-300 focus:border-primary focus:ring-2 focus:ring-primary/20"
+              ? "bg-red-50/50 border-error focus:bg-surface focus:ring-2 focus:ring-error/20"
+              : "bg-neutral-100/85 border-transparent hover:bg-neutral-100 focus:bg-surface focus:border-primary focus:ring-2 focus:ring-primary/25"
           } ${disabled ? "bg-neutral-100 cursor-not-allowed text-neutral-400" : ""}`}
         />
 
@@ -74,7 +74,7 @@ export function PasswordField({
           onClick={() => setShowPassword((prev) => !prev)}
           disabled={disabled}
           aria-label={showPassword ? "Hide password" : "Show password"}
-          className="absolute right-3 p-1.5 text-neutral-400 hover:text-neutral-700 active:scale-95 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-primary"
+          className="absolute right-2 p-2 text-neutral-500 hover:text-neutral-900 active:scale-95 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
         >
           {showPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
         </button>

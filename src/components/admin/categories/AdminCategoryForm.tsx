@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useId } from "react";
+import React, { useState, useEffect, useId, useRef } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
   AdminCategory,
 } from "@/lib/admin-categories";
+import { isUploadPath } from "@/lib/product-image";
 import {
   ArrowLeftIcon,
   CheckCircleIcon,
@@ -20,6 +22,7 @@ interface FormErrors {
   name?: string;
   slug?: string;
   description?: string;
+  imageUrl?: string;
 }
 
 function slugify(text: string): string {
@@ -45,6 +48,12 @@ export function AdminCategoryForm({
   const [slug, setSlug] = useState(initialCategory?.slug || "");
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(isEdit);
   const [description, setDescription] = useState(initialCategory?.description || "");
+  const [imageUrl, setImageUrl] = useState<string | null>(
+    initialCategory?.imageUrl ?? null
+  );
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isActive, setIsActive] = useState(
     initialCategory !== undefined ? initialCategory.isActive : true
   );
@@ -63,7 +72,7 @@ export function AdminCategoryForm({
   // Compute dirty state
   const isDirty = React.useMemo(() => {
     if (!isEdit) {
-      return Boolean(name.trim() || description.trim() || slug.trim());
+      return Boolean(name.trim() || description.trim() || slug.trim() || imageUrl);
     }
     if (!initialCategory) return false;
 
@@ -71,9 +80,10 @@ export function AdminCategoryForm({
       name !== initialCategory.name ||
       slug !== initialCategory.slug ||
       description !== initialCategory.description ||
+      (imageUrl ?? null) !== (initialCategory.imageUrl ?? null) ||
       isActive !== initialCategory.isActive
     );
-  }, [isEdit, initialCategory, name, slug, description, isActive]);
+  }, [isEdit, initialCategory, name, slug, description, imageUrl, isActive]);
 
   // Window beforeunload protection
   useEffect(() => {
@@ -113,6 +123,50 @@ export function AdminCategoryForm({
     if (errors.slug) {
       setErrors((prev) => ({ ...prev, slug: undefined }));
     }
+  };
+
+  const handleImageFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setImageUploadError("");
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      setImageUploadError("Please choose a JPEG, PNG, or WebP image.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setImageUploadError("Image size must be 5 MB or less.");
+      return;
+    }
+
+    setIsUploadingImage(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/admin/products/images", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data?.image?.url) {
+        setImageUploadError(data?.error || "Failed to upload category image.");
+        return;
+      }
+      setImageUrl(data.image.url);
+    } catch {
+      setImageUploadError("Network error while uploading image. Please try again.");
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  const handleRemoveImage = () => {
+    setImageUrl(null);
+    setImageUploadError("");
   };
 
   // Validation logic
@@ -184,6 +238,7 @@ export function AdminCategoryForm({
         name: name.trim(),
         slug: slug.trim(),
         description: description.trim(),
+        imageUrl: imageUrl ?? null,
         isActive,
       };
 
@@ -411,6 +466,84 @@ export function AdminCategoryForm({
           )}
         </div>
 
+        {/* Category Image Upload */}
+        <div className="space-y-2 pt-2 border-t border-neutral-100">
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor={`${formId}-image`}
+              className="text-xs font-bold uppercase tracking-wider text-neutral-700"
+            >
+              Category Image{" "}
+              <span className="text-neutral-400 font-normal">(Optional)</span>
+            </label>
+            <span className="text-[11px] text-neutral-400">
+              JPEG, PNG, or WebP · Max 5 MB
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-neutral-200 bg-neutral-50/60 p-4">
+            <div className="relative w-24 h-24 shrink-0 rounded-xl overflow-hidden border border-neutral-200 bg-white flex items-center justify-center">
+              {imageUrl ? (
+                <Image
+                  src={imageUrl}
+                  alt={name ? `${name} category preview` : "Category preview"}
+                  fill
+                  unoptimized={isUploadPath(imageUrl)}
+                  sizes="96px"
+                  className="object-cover"
+                />
+              ) : (
+                <span className="text-xs font-medium text-neutral-400 text-center px-2">
+                  No image
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 min-w-0">
+              <input
+                ref={fileInputRef}
+                id={`${formId}-image`}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleImageFileChange}
+                className="sr-only"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isUploadingImage}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isUploadingImage
+                    ? "Uploading..."
+                    : imageUrl
+                    ? "Replace Image"
+                    : "Upload Image"}
+                </button>
+                {imageUrl && (
+                  <button
+                    type="button"
+                    disabled={isUploadingImage}
+                    onClick={handleRemoveImage}
+                    className="inline-flex items-center px-3.5 py-2 rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-50 text-xs font-semibold text-error transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                Shown in the storefront Shop by Category section. Remember to save changes after uploading or removing.
+              </p>
+              {imageUploadError && (
+                <p role="alert" className="text-xs text-error font-medium">
+                  {imageUploadError}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
         {/* Active Status Toggle */}
         <div className="pt-2 border-t border-neutral-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-0.5">
@@ -463,7 +596,7 @@ export function AdminCategoryForm({
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUploadingImage}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-primary hover:bg-[#91BC7A] text-neutral-900 transition-all shadow-xs disabled:opacity-60 cursor-pointer"
           >
             {isSubmitting ? (
